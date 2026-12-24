@@ -1,0 +1,29 @@
+#!/bin/sh
+PIDFILE=/run/q13w-audio-rx.pid
+START=/data/opt/q13w-audio-rx/start.sh
+LOG=/data/opt/q13w-audio-rx/rx.log
+
+case "${1:-}" in
+  start)
+    [ -x "$START" ] || exit 0
+    pidof q13w-audio-rx >/dev/null 2>&1 && exit 0
+    rm -f "$PIDFILE"
+    start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
+      --startas /bin/sh -- -c "exec $START </dev/null >>$LOG 2>&1"
+    ;;
+  stop)
+    start-stop-daemon --stop --quiet --pidfile "$PIDFILE" 2>/dev/null || killall q13w-audio-rx 2>/dev/null || true
+    killall aplay 2>/dev/null || true
+    rm -f "$PIDFILE"
+    ;;
+  restart)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}" >&2
+    exit 1
+    ;;
+esac
+exit 0

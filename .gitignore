@@ -1,0 +1,10 @@
+*.apk
+*.dex
+*.class
+*.p12
+*.jks
+*.pass
+*.token
+*.log
+.DS_Store
+mini3-rx/q13w-audio-rx

@@ -1,0 +1,101 @@
+package local.q13w.control;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import java.util.Locale;
+
+// launches tv channels, media apps, and q13w system panels
+final class AppLauncher {
+    private static final String PKG_KINOPOISK = "ru.kinopoisk.tv";
+    private static final String PKG_YOUTUBE = "com.google.android.youtube.tv";
+    private static final String PKG_VLC = "org.videolan.vlc";
+    private static final String PKG_AIRSCREEN = "com.ionitech.airscreen";
+
+    static boolean openTvChannel(Context ctx, Channels.Channel ch) {
+        String uri = ch == null ? "kpatv://tv" : "kpatv://tv?channel_id=" + ch.contentId;
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+        i.setPackage(PKG_KINOPOISK);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return startSafe(ctx, i);
+    }
+
+    static String openApp(Context ctx, String rawApp) {
+        String app = rawApp == null ? "" : rawApp.trim().toLowerCase(Locale.ROOT);
+        Intent i;
+        switch (app) {
+            case "youtube":
+            case "ютуб":
+            case "ютюб":
+                return startPackage(ctx, PKG_YOUTUBE) ? "Открыл YouTube" : "YouTube не найден";
+            case "kinopoisk":
+            case "кинопоиск":
+                return startPackage(ctx, PKG_KINOPOISK) ? "Открыл Кинопоиск" : "Кинопоиск не найден";
+            case "tv":
+            case "эфир":
+            case "тв":
+                return openTvChannel(ctx, null) ? "Открыл эфир Кинопоиска" : "Не удалось открыть эфир";
+            case "vlc":
+                return startPackage(ctx, PKG_VLC) ? "Открыл VLC" : "VLC не найден";
+            case "airscreen":
+                return startPackage(ctx, PKG_AIRSCREEN) ? "Открыл AirScreen" : "AirScreen не найден";
+            case "hdmi":
+                i = new Intent("com.aimov.action.HDMI_IN");
+                i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.MainActivity"));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return startSafe(ctx, i) ? "Переключил на HDMI" : "Не удалось открыть HDMI";
+            case "bluetooth":
+            case "bt":
+            case "блютуз":
+                i = new Intent("android.settings.BLUETOOTH_SETTINGS");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return startSafe(ctx, i) ? "Открыл настройки Bluetooth" : "Не удалось открыть Bluetooth";
+            case "light":
+            case "свет":
+            case "шум":
+                i = new Intent("android.settings.BRIGHT_SETTINGS");
+                i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.activity.BrightActivity"));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return startSafe(ctx, i) ? "Открыл меню света и шума" : "Не удалось открыть меню света";
+            case "keystone":
+            case "трапеция":
+                i = new Intent("android.settings.KEYSTONE_SETTINGS");
+                i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.activity.KeystoneActivity"));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return startSafe(ctx, i) ? "Открыл коррекцию трапеции" : "Не удалось открыть трапецию";
+            case "home":
+            case "домой":
+                i = new Intent(Intent.ACTION_MAIN);
+                i.addCategory(Intent.CATEGORY_HOME);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return startSafe(ctx, i) ? "Вышел на главный экран" : "Не удалось открыть главный экран";
+            case "control":
+            case "настройки":
+                i = new Intent(ctx, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                return startSafe(ctx, i) ? "Открыл Q13W Control" : "Не удалось открыть Q13W Control";
+            default:
+                return null;
+        }
+    }
+
+    private static boolean startPackage(Context ctx, String pkg) {
+        Intent i = ctx.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) {
+            i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+        }
+        if (i == null) return false;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return startSafe(ctx, i);
+    }
+
+    private static boolean startSafe(Context ctx, Intent i) {
+        try {
+            ctx.startActivity(i);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+}

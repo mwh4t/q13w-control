@@ -1,0 +1,468 @@
+package local.q13w.control;
+
+import android.content.Context;
+import android.media.AudioManager;
+import android.util.Log;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+// minimal streamable http mcp json-rpc 2.0 server
+final class McpServer {
+    private static final String TAG = "Q13WControlMCP";
+
+    private final Context ctx;
+    private final ControlPrefs prefs;
+    private final TvAudioHal hal;
+    private final int port;
+    private volatile boolean running;
+    private ServerSocket serverSocket;
+    private ExecutorService pool;
+    private final String sessionId = UUID.randomUUID().toString();
+
+    McpServer(Context ctx, ControlPrefs prefs, TvAudioHal hal) {
+        this.ctx = ctx.getApplicationContext();
+        this.prefs = prefs;
+        this.hal = hal;
+        this.port = prefs.getPort();
+    }
+
+    synchronized void start() {
+        if (running) return;
+        running = true;
+        pool = Executors.newCachedThreadPool();
+        Thread t = new Thread(this::acceptLoop, "q13w-mcp-accept");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    synchronized void stop() {
+        running = false;
+        try {
+            if (serverSocket != null) serverSocket.close();
+        } catch (IOException ignored) {}
+        if (pool != null) pool.shutdownNow();
+    }
+
+    boolean isRunning() {
+        return running;
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    private void acceptLoop() {
+        try {
+            serverSocket = new ServerSocket();
+            serverSocket.setReuseAddress(true);
+            serverSocket.bind(new InetSocketAddress("0.0.0.0", port));
+            Log.i(TAG, "MCP listening on :" + port);
+            while (running) {
+                Socket sock = serverSocket.accept();
+                pool.execute(() -> handleClient(sock));
+            }
+        } catch (Throwable t) {
+            if (running) Log.e(TAG, "acceptLoop error", t);
+            running = false;
+        }
+    }
+
+    private void handleClient(Socket sock) {
+        try {
+            sock.setSoTimeout(15000);
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+            OutputStream out = sock.getOutputStream();
+
+            String reqLine = readLine(in);
+            if (reqLine == null || reqLine.isEmpty()) return;
+            String[] parts = reqLine.split(" ");
+            if (parts.length < 2) {
+                sendText(out, 400, "Bad Request", "text/plain", "bad request", null);
+                return;
+            }
+            String method = parts[0];
+            String path = parts[1];
+            int qm = path.indexOf('?');
+            if (qm >= 0) path = path.substring(0, qm);
+
+            Map<String, String> headers = new HashMap<>();
+            String line;
+            while ((line = readLine(in)) != null && !line.isEmpty()) {
+                int colon = line.indexOf(':');
+                if (colon > 0) {
+                    headers.put(line.substring(0, colon).trim().toLowerCase(Locale.US),
+                        line.substring(colon + 1).trim());
+                }
+            }
+
+            if ("GET".equals(method) && "/health".equals(path)) {
+                sendJson(out, 200, "OK",
+                    "{\"ok\":true,\"service\":\"q13w-control\",\"version\":\"1.1.0\"}", null);
+                return;
+            }
+
+            if (!"/mcp".equals(path)) {
+                sendText(out, 404, "Not Found", "text/plain", "not found", null);
+                return;
+            }
+
+            if (!isAuthorized(headers.get("authorization"))) {
+                sendJson(out, 401, "Unauthorized",
+                    "{\"error\":\"unauthorized\"}", null);
+                return;
+            }
+
+            if ("DELETE".equals(method)) {
+                sendText(out, 200, "OK", "text/plain", "", null);
+                return;
+            }
+            if ("GET".equals(method)) {
+                sendText(out, 405, "Method Not Allowed", "text/plain", "use POST", null);
+                return;
+            }
+            if (!"POST".equals(method)) {
+                sendText(out, 405, "Method Not Allowed", "text/plain", "unsupported method", null);
+                return;
+            }
+
+            int contentLen = 0;
+            String cl = headers.get("content-length");
+            if (cl != null) {
+                try { contentLen = Integer.parseInt(cl); } catch (NumberFormatException ignored) {}
+            }
+            if (contentLen < 0 || contentLen > 262144) {
+                sendJson(out, 400, "Bad Request", "{\"error\":\"invalid content-length\"}", null);
+                return;
+            }
+            byte[] bodyBytes = new byte[contentLen];
+            int off = 0;
+            while (off < contentLen) {
+                int n = in.read(bodyBytes, off, contentLen - off);
+                if (n < 0) break;
+                off += n;
+            }
+            String body = new String(bodyBytes, 0, off, StandardCharsets.UTF_8);
+            JSONObject req = new JSONObject(body);
+            boolean hasId = req.has("id") && !req.isNull("id");
+            String rpcMethod = req.optString("method", "");
+            if (!hasId || rpcMethod.startsWith("notifications/")) {
+                sendText(out, 202, "Accepted", "text/plain", "", sessionId);
+                return;
+            }
+            Object id = req.get("id");
+            JSONObject params = req.optJSONObject("params");
+            if (params == null) params = new JSONObject();
+
+            JSONObject resp = dispatchRpc(id, rpcMethod, params);
+            sendJson(out, 200, "OK", resp.toString(), sessionId);
+        } catch (JSONException je) {
+            try {
+                sendJson(sock.getOutputStream(), 400, "Bad Request",
+                    rpcError(JSONObject.NULL, -32700, "parse error").toString(), null);
+            } catch (Exception ignored) {}
+        } catch (Throwable t) {
+            Log.w(TAG, "client error: " + t.getMessage());
+        } finally {
+            try { sock.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private boolean isAuthorized(String authHeader) {
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return false;
+        String got = authHeader.substring(7).trim();
+        String expected = prefs.getToken();
+        if (expected.isEmpty()) return false;
+        return MessageDigest.isEqual(
+            got.getBytes(StandardCharsets.UTF_8),
+            expected.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private JSONObject dispatchRpc(Object id, String method, JSONObject params) throws JSONException {
+        switch (method) {
+            case "initialize": {
+                String pv = params.optString("protocolVersion", "2025-03-26");
+                JSONObject res = new JSONObject();
+                res.put("protocolVersion", pv);
+                JSONObject caps = new JSONObject();
+                JSONObject toolsCap = new JSONObject();
+                toolsCap.put("listChanged", false);
+                caps.put("tools", toolsCap);
+                res.put("capabilities", caps);
+                JSONObject info = new JSONObject();
+                info.put("name", "q13w-control");
+                info.put("version", "1.1.0");
+                res.put("serverInfo", info);
+                return rpcResult(id, res);
+            }
+            case "ping":
+                return rpcResult(id, new JSONObject());
+            case "tools/list": {
+                JSONObject res = new JSONObject();
+                res.put("tools", buildToolsList());
+                return rpcResult(id, res);
+            }
+            case "tools/call": {
+                String name = params.optString("name", "");
+                JSONObject args = params.optJSONObject("arguments");
+                if (args == null) args = new JSONObject();
+                return rpcResult(id, callTool(name, args));
+            }
+            default:
+                return rpcError(id, -32601, "method not found: " + method);
+        }
+    }
+
+    private JSONArray buildToolsList() throws JSONException {
+        JSONArray tools = new JSONArray();
+
+        tools.put(toolDef("open_tv_channel",
+            "Открыть один из 20 российских федеральных телеканалов на проекторе Q13W через Кинопоиск ТВ (либо эфир).",
+            new JSONObject().put("channel", new JSONObject()
+                .put("type", "string")
+                .put("description", "Название канала или алиас, например ТНТ, Первый канал, СТС, эфир")),
+            new JSONArray().put("channel")));
+
+        tools.put(toolDef("open_app",
+            "Открыть приложение или системное меню на проекторе TouYinger Q13W.",
+            new JSONObject().put("app", new JSONObject()
+                .put("type", "string")
+                .put("enum", new JSONArray()
+                    .put("youtube").put("kinopoisk").put("tv").put("vlc").put("airscreen")
+                    .put("hdmi").put("bluetooth").put("light").put("keystone").put("home").put("control"))
+                .put("description", "Приложение или экран")),
+            new JSONArray().put("app")));
+
+        tools.put(toolDef("set_dual_audio",
+            "Настроить вывод звука проектора: mode (both — оба, alice — только Алиса, projector — только проектор), задержка динамиков Q13W (0-250 мс), громкость проектора (0-100) и громкость Алисы (0-100). Поддерживает также enabled=true/false.",
+            new JSONObject()
+                .put("mode", new JSONObject().put("type", "string")
+                    .put("enum", new JSONArray().put("both").put("alice").put("projector")))
+                .put("enabled", new JSONObject().put("type", "boolean"))
+                .put("delay_ms", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 250))
+                .put("speaker_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100))
+                .put("alice_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)),
+            new JSONArray()));
+
+        tools.put(toolDef("set_volume",
+            "Управление общей громкостью медиапотока на проекторе Q13W.",
+            new JSONObject()
+                .put("action", new JSONObject().put("type", "string")
+                    .put("enum", new JSONArray().put("up").put("down").put("mute").put("unmute").put("set")))
+                .put("level", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)),
+            new JSONArray().put("action")));
+
+        tools.put(toolDef("get_status",
+            "Получить текущее состояние проектора Q13W: режим вывода, захват звука, поток на Алису, задержку I2S0, громкости и каналы.",
+            new JSONObject(),
+            new JSONArray()));
+
+        return tools;
+    }
+
+    private JSONObject toolDef(String name, String desc, JSONObject props, JSONArray required) throws JSONException {
+        JSONObject schema = new JSONObject();
+        schema.put("type", "object");
+        schema.put("properties", props);
+        if (required.length() > 0) schema.put("required", required);
+        return new JSONObject()
+            .put("name", name)
+            .put("description", desc)
+            .put("inputSchema", schema);
+    }
+
+    private JSONObject callTool(String name, JSONObject args) throws JSONException {
+        String text;
+        boolean isErr = false;
+        switch (name) {
+            case "open_tv_channel": {
+                String chName = args.optString("channel", "").trim();
+                String norm = Channels.normalize(chName);
+                if (norm.isEmpty() || "эфир".equals(norm) || "тв".equals(norm) || "ефир".equals(norm)) {
+                    boolean ok = AppLauncher.openTvChannel(ctx, null);
+                    text = ok ? "Открыл ТВ-эфир в Кинопоиске." : "Не удалось открыть Кинопоиск.";
+                    isErr = !ok;
+                    prefs.setLastCommand("tv эфир");
+                } else {
+                    Channels.Channel ch = Channels.resolve(chName);
+                    if (ch == null) {
+                        text = "Канал «" + chName + "» не найден. Доступны: " + Channels.listNames();
+                        isErr = true;
+                        prefs.setLastCommand("канал? " + chName);
+                    } else {
+                        boolean ok = AppLauncher.openTvChannel(ctx, ch);
+                        text = ok ? "Включил канал " + ch.name + " в Кинопоиске." : "Не удалось запустить канал " + ch.name;
+                        isErr = !ok;
+                        prefs.setLastCommand("tv " + ch.name);
+                    }
+                }
+                break;
+            }
+            case "open_app": {
+                String app = args.optString("app", "");
+                String r = AppLauncher.openApp(ctx, app);
+                if (r == null) {
+                    text = "Неизвестное приложение: " + app;
+                    isErr = true;
+                } else {
+                    text = r;
+                    isErr = r.startsWith("Не удалось") || r.contains("не найден");
+                }
+                prefs.setLastCommand("app " + app);
+                break;
+            }
+            case "set_dual_audio": {
+                String mode = prefs.getAudioMode();
+                if (args.has("mode")) {
+                    mode = args.optString("mode", mode);
+                } else if (args.has("enabled")) {
+                    mode = args.optBoolean("enabled") ? ControlPrefs.MODE_BOTH : ControlPrefs.MODE_PROJECTOR;
+                }
+                int delay = args.has("delay_ms") ? ControlPrefs.clamp(args.optInt("delay_ms"), 0, ControlPrefs.MAX_DELAY_MS) : prefs.getDelayMs();
+                int spkVol = args.has("speaker_volume") ? ControlPrefs.clamp(args.optInt("speaker_volume"), 0, 100) : prefs.getSpeakerVolume();
+                int aliceVol = args.has("alice_volume") ? ControlPrefs.clamp(args.optInt("alice_volume"), 0, 100) : prefs.getAliceVolume();
+                prefs.setAudioMode(mode);
+                prefs.setDelayMs(delay);
+                prefs.setSpeakerVolume(spkVol);
+                prefs.setAliceVolume(aliceVol);
+                ControlService.applyCurrentMode(ctx);
+                TvAudioHal.Status st = hal.readStatus(ctx);
+                String modeRu = ControlPrefs.MODE_BOTH.equals(mode) ? "оба"
+                    : (ControlPrefs.MODE_ALICE.equals(mode) ? "алиса" : "проектор");
+                text = String.format(Locale.US,
+                    "Режим: %s. Задержка I2S0: %d мс, проектор: %d/100, алиса: %d/100.",
+                    modeRu, st.i2sDelayMs, spkVol, aliceVol);
+                prefs.setLastCommand(mode + " " + delay + "ms " + spkVol + "/" + aliceVol);
+                break;
+            }
+            case "set_volume": {
+                String action = args.optString("action", "");
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) {
+                    text = "AudioManager недоступен.";
+                    isErr = true;
+                } else {
+                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    switch (action) {
+                        case "up":
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
+                            text = "Громкость проектора увеличена: " + am.getStreamVolume(AudioManager.STREAM_MUSIC) + "/" + max;
+                            break;
+                        case "down":
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
+                            text = "Громкость проектора уменьшена: " + am.getStreamVolume(AudioManager.STREAM_MUSIC) + "/" + max;
+                            break;
+                        case "mute":
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
+                            text = "Звук на проекторе выключен.";
+                            break;
+                        case "unmute":
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                            text = "Звук на проекторе включён.";
+                            break;
+                        case "set": {
+                            int pct = ControlPrefs.clamp(args.optInt("level", 50), 0, 100);
+                            int target = Math.round((pct / 100f) * max);
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                            text = "Громкость проектора установлена на " + target + "/" + max;
+                            break;
+                        }
+                        default:
+                            text = "Неизвестное действие громкости: " + action;
+                            isErr = true;
+                    }
+                }
+                prefs.setLastCommand("vol " + action);
+                break;
+            }
+            case "get_status": {
+                TvAudioHal.Status st = hal.readStatus(ctx);
+                AudioStreamer as = ControlService.getStreamer(ctx);
+                JSONObject j = new JSONObject();
+                j.put("audio_mode", prefs.getAudioMode());
+                j.put("hal_available", st.halAvailable);
+                j.put("capture_active", as.isCapturing());
+                j.put("streaming_active", as.isStreaming());
+                j.put("packets_sent", as.getPacketsSent());
+                j.put("last_peak", as.getLastPeak());
+                j.put("capture_error", as.getLastError());
+                j.put("configured_delay_ms", prefs.getDelayMs());
+                j.put("configured_speaker_volume", prefs.getSpeakerVolume());
+                j.put("configured_alice_volume", prefs.getAliceVolume());
+                j.put("actual_i2s0_delay_ms", st.i2sDelayMs);
+                j.put("actual_i2s0_soft_mute", st.i2sMuted);
+                j.put("actual_i2s0_preci_db", st.i2sPreciDb);
+                j.put("bt_a2dp_connected", st.btConnected);
+                j.put("mini3_target", prefs.getRxHost() + ":" + prefs.getRxPort());
+                j.put("media_volume", st.musicVol);
+                j.put("media_volume_max", st.musicMax);
+                j.put("tv_channels_count", Channels.ALL.size());
+                j.put("last_command", prefs.getLastCommand());
+                text = j.toString();
+                prefs.setLastCommand("status");
+                break;
+            }
+            default:
+                text = "Неизвестный инструмент: " + name;
+                isErr = true;
+        }
+        return new JSONObject()
+            .put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", text)))
+            .put("isError", isErr);
+    }
+
+    private JSONObject rpcResult(Object id, JSONObject result) throws JSONException {
+        return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result);
+    }
+
+    private JSONObject rpcError(Object id, int code, String msg) throws JSONException {
+        return new JSONObject().put("jsonrpc", "2.0").put("id", id)
+            .put("error", new JSONObject().put("code", code).put("message", msg));
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') break;
+            if (c != '\r') buf.write(c);
+        }
+        if (c == -1 && buf.size() == 0) return null;
+        return new String(buf.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void sendJson(OutputStream out, int code, String reason, String json, String sid) throws IOException {
+        sendText(out, code, reason, "application/json; charset=utf-8", json, sid);
+    }
+
+    private static void sendText(OutputStream out, int code, String reason, String ct, String body, String sid) throws IOException {
+        byte[] b = body.getBytes(StandardCharsets.UTF_8);
+        StringBuilder h = new StringBuilder();
+        h.append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n");
+        h.append("Content-Type: ").append(ct).append("\r\n");
+        h.append("Content-Length: ").append(b.length).append("\r\n");
+        if (sid != null) {
+            h.append("Mcp-Session-Id: ").append(sid).append("\r\n");
+        }
+        h.append("Connection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
+        out.write(b);
+        out.flush();
+    }
+}
