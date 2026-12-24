@@ -1,15 +1,24 @@
-# changelog
+# история изменений
+
+## v1.1.1 - 2026-12-24
+
+- `AudioStreamer`: отправка `FLAG_STOP` перенесена с ui-потока в поток захвата (`finally`), добавлен `MediaProjection.Callback` с переподключением, переиспользование `DatagramPacket`, защита от зацикливания при ошибках `AudioRecord.read`, `elapsedRealtime()` и флаг `FLAG_START` с монотонным `seq`
+- `ControlService` и `ProjectionActivity`: защита от утечки `MediaProjection`, ограниченные повторы при отзыве захвата и сброс `requestingProjection` в `onDestroy`
+- `McpServer`: пул из 8 потоков, лимит длины заголовков и строки, поддержка `Transfer-Encoding: chunked`, строгая валидация `mode` и защита от `null` в `set_dual_audio`, управление громкостью алисы в режиме `alice`
+- `TvAudioHal`, `Channels`, `MainActivity`: переподключение `HwBinder` при сбое, поиск каналов по номеру `1-20` и границам слова, детерминированная навигация d-pad, одиночный шаг при удержании ползунка и отступ кружка слайдера от краёв
+- `mini3-rx`: мьютекс в `player`, таймаут завершения `aplay`, единые дефолты `60000/15000 мкс`, проверка тега в постоянное время, корректный idle-таймаут только по валидным пакетам, обработка `FLAG_START`, завершение без гонки и удаление `killall aplay` из init-скрипта
+- убран жёстко заданный путь из `android/build.sh`, документация переведена на русский язык
 
 ## v1.1.0 - 2026-12-24
 
-- added `AudioPlaybackCapture` + udp streaming (`AudioStreamer`, `ProjectionActivity`) so youtube, kinopoisk, vlc and airscreen play simultaneously on q13w speakers and yandex station mini 3
-- added `mini3-rx/` static go receiver (`q13w-audio-rx`) with on-demand `aplay` and 3 s silence close
-- added 3 audio modes (`both`, `alice`, `projector`) and separate `alice_volume` control in ui and mcp
-- redesigned tv ui into a minimalist two-column obsidian panel with live telemetry and d-pad sliders
-- lowered default `i2s0` sync delay to `75 ms` to match lan pcm latency
+- добавлены `AudioPlaybackCapture` и udp-поток (`AudioStreamer`, `ProjectionActivity`) для одновременного вывода youtube, кинопоиска, vlc и airscreen на динамики q13w и яндекс станцию мини 3
+- добавлен статический go-приёмник `mini3-rx` (`q13w-audio-rx`) с запуском `aplay` по требованию и закрытием через 3 с тишины
+- добавлены 3 режима звука (`both`, `alice`, `projector`) и отдельная громкость `alice_volume` в интерфейсе и mcp
+- переработан интерфейс для тв: минималистичная двухколоночная тёмная панель с телеметрией и ползунками
+- задержка `i2s0` по умолчанию снижена до `75 мс` под задержку pcm по локальной сети
 
 ## v1.0.0 - 2026-12-24
 
-- initial release: pure-java `HwBinder` wrapper for `IHwtvmw` (`delay_ms`, `volume`, `soft_mute`)
-- bearer-protected `streamable_http` mcp server (`:8765/mcp`) with 5 tools and 20 russian federal tv channels
-- foreground service with boot auto-start
+- первый релиз: обёртка `HwBinder` над `IHwtvmw` (`delay_ms`, `volume`, `soft_mute`)
+- mcp-сервер `streamable_http` (`:8765/mcp`) с 5 инструментами и 20 федеральными тв-каналами
+- foreground-сервис с автозапуском при загрузке
