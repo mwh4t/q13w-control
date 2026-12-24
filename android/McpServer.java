@@ -46,7 +46,7 @@ final class McpServer {
     synchronized void start() {
         if (running) return;
         running = true;
-        pool = Executors.newCachedThreadPool();
+        pool = Executors.newFixedThreadPool(8);
         Thread t = new Thread(this::acceptLoop, "q13w-mcp-accept");
         t.setDaemon(true);
         t.start();
@@ -104,7 +104,12 @@ final class McpServer {
 
             Map<String, String> headers = new HashMap<>();
             String line;
+            int headerCount = 0;
             while ((line = readLine(in)) != null && !line.isEmpty()) {
+                if (++headerCount > 64) {
+                    sendText(out, 431, "Request Header Fields Too Large", "text/plain", "too many headers", null);
+                    return;
+                }
                 int colon = line.indexOf(':');
                 if (colon > 0) {
                     headers.put(line.substring(0, colon).trim().toLowerCase(Locale.US),
@@ -114,7 +119,7 @@ final class McpServer {
 
             if ("GET".equals(method) && "/health".equals(path)) {
                 sendJson(out, 200, "OK",
-                    "{\"ok\":true,\"service\":\"q13w-control\",\"version\":\"1.1.0\"}", null);
+                    "{\"ok\":true,\"service\":\"q13w-control\",\"version\":\"" + ControlService.VERSION + "\"}", null);
                 return;
             }
 
@@ -142,23 +147,42 @@ final class McpServer {
                 return;
             }
 
-            int contentLen = 0;
-            String cl = headers.get("content-length");
-            if (cl != null) {
-                try { contentLen = Integer.parseInt(cl); } catch (NumberFormatException ignored) {}
+            byte[] bodyBytes;
+            String te = headers.get("transfer-encoding");
+            if (te != null && te.toLowerCase(Locale.US).contains("chunked")) {
+                bodyBytes = readChunkedBody(in, 262144);
+                if (bodyBytes == null) {
+                    sendJson(out, 400, "Bad Request", "{\"error\":\"invalid chunked body\"}", null);
+                    return;
+                }
+            } else {
+                int contentLen = 0;
+                String cl = headers.get("content-length");
+                if (cl != null) {
+                    try {
+                        contentLen = Integer.parseInt(cl);
+                    } catch (NumberFormatException nfe) {
+                        sendJson(out, 400, "Bad Request", "{\"error\":\"invalid content-length\"}", null);
+                        return;
+                    }
+                }
+                if (contentLen < 0 || contentLen > 262144) {
+                    sendJson(out, 400, "Bad Request", "{\"error\":\"invalid content-length\"}", null);
+                    return;
+                }
+                bodyBytes = new byte[contentLen];
+                int off = 0;
+                while (off < contentLen) {
+                    int n = in.read(bodyBytes, off, contentLen - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+                if (off < contentLen) {
+                    sendJson(out, 400, "Bad Request", "{\"error\":\"truncated body\"}", null);
+                    return;
+                }
             }
-            if (contentLen < 0 || contentLen > 262144) {
-                sendJson(out, 400, "Bad Request", "{\"error\":\"invalid content-length\"}", null);
-                return;
-            }
-            byte[] bodyBytes = new byte[contentLen];
-            int off = 0;
-            while (off < contentLen) {
-                int n = in.read(bodyBytes, off, contentLen - off);
-                if (n < 0) break;
-                off += n;
-            }
-            String body = new String(bodyBytes, 0, off, StandardCharsets.UTF_8);
+            String body = new String(bodyBytes, StandardCharsets.UTF_8);
             JSONObject req = new JSONObject(body);
             boolean hasId = req.has("id") && !req.isNull("id");
             String rpcMethod = req.optString("method", "");
@@ -185,7 +209,7 @@ final class McpServer {
     }
 
     private boolean isAuthorized(String authHeader) {
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) return false;
+        if (authHeader == null || !authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) return false;
         String got = authHeader.substring(7).trim();
         String expected = prefs.getToken();
         if (expected.isEmpty()) return false;
@@ -207,7 +231,7 @@ final class McpServer {
                 res.put("capabilities", caps);
                 JSONObject info = new JSONObject();
                 info.put("name", "q13w-control");
-                info.put("version", "1.1.0");
+                info.put("version", ControlService.VERSION);
                 res.put("serverInfo", info);
                 return rpcResult(id, res);
             }
@@ -329,14 +353,29 @@ final class McpServer {
             }
             case "set_dual_audio": {
                 String mode = prefs.getAudioMode();
-                if (args.has("mode")) {
-                    mode = args.optString("mode", mode);
-                } else if (args.has("enabled")) {
+                if (!args.isNull("mode")) {
+                    String m = args.optString("mode", "").trim().toLowerCase(Locale.ROOT);
+                    if (!ControlPrefs.MODE_BOTH.equals(m)
+                            && !ControlPrefs.MODE_ALICE.equals(m)
+                            && !ControlPrefs.MODE_PROJECTOR.equals(m)) {
+                        text = "Неизвестный режим: " + m + ". Доступны: both, alice, projector.";
+                        isErr = true;
+                        prefs.setLastCommand("mode? " + m);
+                        break;
+                    }
+                    mode = m;
+                } else if (!args.isNull("enabled")) {
                     mode = args.optBoolean("enabled") ? ControlPrefs.MODE_BOTH : ControlPrefs.MODE_PROJECTOR;
                 }
-                int delay = args.has("delay_ms") ? ControlPrefs.clamp(args.optInt("delay_ms"), 0, ControlPrefs.MAX_DELAY_MS) : prefs.getDelayMs();
-                int spkVol = args.has("speaker_volume") ? ControlPrefs.clamp(args.optInt("speaker_volume"), 0, 100) : prefs.getSpeakerVolume();
-                int aliceVol = args.has("alice_volume") ? ControlPrefs.clamp(args.optInt("alice_volume"), 0, 100) : prefs.getAliceVolume();
+                int delay = !args.isNull("delay_ms")
+                    ? ControlPrefs.clamp(args.optInt("delay_ms", prefs.getDelayMs()), 0, ControlPrefs.MAX_DELAY_MS)
+                    : prefs.getDelayMs();
+                int spkVol = !args.isNull("speaker_volume")
+                    ? ControlPrefs.clamp(args.optInt("speaker_volume", prefs.getSpeakerVolume()), 0, 100)
+                    : prefs.getSpeakerVolume();
+                int aliceVol = !args.isNull("alice_volume")
+                    ? ControlPrefs.clamp(args.optInt("alice_volume", prefs.getAliceVolume()), 0, 100)
+                    : prefs.getAliceVolume();
                 prefs.setAudioMode(mode);
                 prefs.setDelayMs(delay);
                 prefs.setSpeakerVolume(spkVol);
@@ -352,13 +391,52 @@ final class McpServer {
                 break;
             }
             case "set_volume": {
-                String action = args.optString("action", "");
+                String action = args.optString("action", "").trim().toLowerCase(Locale.ROOT);
+                if (ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) {
+                    int cur = prefs.getAliceVolume();
+                    switch (action) {
+                        case "up": {
+                            int next = ControlPrefs.clamp(cur + 10, 0, 100);
+                            prefs.setAliceVolume(next);
+                            text = "Громкость Алисы увеличена: " + next + "/100";
+                            break;
+                        }
+                        case "down": {
+                            int next = ControlPrefs.clamp(cur - 10, 0, 100);
+                            prefs.setAliceVolume(next);
+                            text = "Громкость Алисы уменьшена: " + next + "/100";
+                            break;
+                        }
+                        case "mute":
+                            if (cur > 0) prefs.setSavedAliceVolume(cur);
+                            prefs.setAliceVolume(0);
+                            text = "Звук на Алисе выключен.";
+                            break;
+                        case "unmute": {
+                            int restore = cur > 0 ? cur : prefs.getSavedAliceVolume();
+                            prefs.setAliceVolume(restore);
+                            text = "Звук на Алисе включён: " + restore + "/100";
+                            break;
+                        }
+                        case "set": {
+                            int next = ControlPrefs.clamp(args.optInt("level", cur), 0, 100);
+                            prefs.setAliceVolume(next);
+                            text = "Громкость Алисы установлена на " + next + "/100";
+                            break;
+                        }
+                        default:
+                            text = "Неизвестное действие громкости: " + action;
+                            isErr = true;
+                    }
+                    prefs.setLastCommand("alice vol " + action);
+                    break;
+                }
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
                 if (am == null) {
                     text = "AudioManager недоступен.";
                     isErr = true;
                 } else {
-                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                     switch (action) {
                         case "up":
                             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
@@ -386,6 +464,13 @@ final class McpServer {
                         default:
                             text = "Неизвестное действие громкости: " + action;
                             isErr = true;
+                    }
+                    if (!isErr) {
+                        int pct = ControlPrefs.clamp(Math.round((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / max), 0, 100);
+                        prefs.setSpeakerVolume(pct);
+                        if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
+                            hal.setSpeakerDelayMs(prefs.getDelayMs());
+                        }
                     }
                 }
                 prefs.setLastCommand("vol " + action);
@@ -441,10 +526,45 @@ final class McpServer {
         int c;
         while ((c = in.read()) != -1) {
             if (c == '\n') break;
-            if (c != '\r') buf.write(c);
+            if (c != '\r') {
+                if (buf.size() >= 8192) throw new IOException("line too long");
+                buf.write(c);
+            }
         }
         if (c == -1 && buf.size() == 0) return null;
         return new String(buf.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readChunkedBody(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] tmp = new byte[4096];
+        while (true) {
+            String sizeLine = readLine(in);
+            if (sizeLine == null) return null;
+            int semi = sizeLine.indexOf(';');
+            if (semi >= 0) sizeLine = sizeLine.substring(0, semi);
+            int chunkLen;
+            try {
+                chunkLen = Integer.parseInt(sizeLine.trim(), 16);
+            } catch (NumberFormatException nfe) {
+                return null;
+            }
+            if (chunkLen < 0 || out.size() + chunkLen > maxBytes) return null;
+            if (chunkLen == 0) {
+                // drain trailing headers until blank line
+                String tr;
+                while ((tr = readLine(in)) != null && !tr.isEmpty()) {}
+                return out.toByteArray();
+            }
+            int rem = chunkLen;
+            while (rem > 0) {
+                int n = in.read(tmp, 0, Math.min(tmp.length, rem));
+                if (n < 0) return null;
+                out.write(tmp, 0, n);
+                rem -= n;
+            }
+            readLine(in); // trailing crlf
+        }
     }
 
     private static void sendJson(OutputStream out, int code, String reason, String json, String sid) throws IOException {

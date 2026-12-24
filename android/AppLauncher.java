@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.util.Log;
 import java.util.Locale;
 
 // launches tv channels, media apps, and q13w system panels
@@ -95,6 +96,7 @@ final class AppLauncher {
             ctx.startActivity(i);
             return true;
         } catch (Throwable t) {
+            Log.w("Q13WControlApp", "startActivity failed: " + i, t);
             return false;
         }
     }

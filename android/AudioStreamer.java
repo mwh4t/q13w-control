@@ -5,8 +5,12 @@ import android.media.AudioFormat;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.projection.MediaProjection;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -25,10 +29,14 @@ final class AudioStreamer {
     private static final int SILENCE_THRESHOLD = 12;
     private static final long SILENCE_HOLD_MS = 2500L;
     private static final int FLAG_STOP = 1;
+    private static final int FLAG_START = 2;
 
     private final ControlPrefs prefs;
     private volatile MediaProjection projection;
+    private volatile MediaProjection.Callback projCallback;
+    private volatile Runnable onProjectionRevoked;
     private volatile Thread worker;
+    private final AtomicInteger seqGen = new AtomicInteger(1);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean capturing = new AtomicBoolean(false);
     private final AtomicBoolean streaming = new AtomicBoolean(false);
@@ -38,6 +46,10 @@ final class AudioStreamer {
 
     AudioStreamer(ControlPrefs prefs) {
         this.prefs = prefs;
+    }
+
+    void setOnProjectionRevoked(Runnable r) {
+        this.onProjectionRevoked = r;
     }
 
     boolean hasProjection() {
@@ -68,12 +80,47 @@ final class AudioStreamer {
         stop();
         if (mp == null) return;
         this.projection = mp;
+        MediaProjection.Callback cb = new MediaProjection.Callback() {
+            @Override
+            public void onStop() {
+                handleProjectionRevoked(mp);
+            }
+        };
+        this.projCallback = cb;
+        try {
+            mp.registerCallback(cb, new Handler(Looper.getMainLooper()));
+        } catch (Throwable t) {
+            Log.w(TAG, "registerCallback failed", t);
+        }
         running.set(true);
         lastError = "";
         Thread t = new Thread(this::loop, "q13w-audio-tx");
         t.setDaemon(true);
         worker = t;
         t.start();
+    }
+
+    private void handleProjectionRevoked(MediaProjection mp) {
+        boolean revokedActive = false;
+        synchronized (this) {
+            if (projection == mp) {
+                projection = null;
+                projCallback = null;
+                running.set(false);
+                streaming.set(false);
+                capturing.set(false);
+                Thread t = worker;
+                worker = null;
+                if (t != null) t.interrupt();
+                revokedActive = true;
+            }
+        }
+        if (revokedActive) {
+            Log.w(TAG, "MediaProjection revoked by system");
+            lastError = "projection stopped";
+            Runnable cb = onProjectionRevoked;
+            if (cb != null) cb.run();
+        }
     }
 
     synchronized void stop() {
@@ -84,27 +131,24 @@ final class AudioStreamer {
         worker = null;
         if (t != null) {
             t.interrupt();
-            try { t.join(500L); } catch (InterruptedException ignored) {}
+            try { t.join(700L); } catch (InterruptedException ignored) {}
         }
         MediaProjection mp = projection;
+        MediaProjection.Callback cb = projCallback;
         projection = null;
+        projCallback = null;
         if (mp != null) {
+            if (cb != null) {
+                try { mp.unregisterCallback(cb); } catch (Throwable ignored) {}
+            }
             try { mp.stop(); } catch (Throwable ignored) {}
         }
-        sendStopPacket();
     }
 
-    private void sendStopPacket() {
-        try {
-            byte[] tag = authTag();
-            if (tag == null) return;
-            byte[] pkt = new byte[HEADER_SIZE];
-            writeHeader(pkt, tag, 0, 0, FLAG_STOP);
-            InetAddress dst = InetAddress.getByName(prefs.getRxHost());
-            try (DatagramSocket s = new DatagramSocket()) {
-                s.send(new DatagramPacket(pkt, pkt.length, dst, prefs.getRxPort()));
-            }
-        } catch (Throwable ignored) {}
+    private int nextSeq() {
+        int s = seqGen.getAndIncrement();
+        if (s == 0) s = seqGen.getAndIncrement();
+        return s;
     }
 
     private byte[] authTag() {
@@ -135,8 +179,14 @@ final class AudioStreamer {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         AudioRecord record = null;
         DatagramSocket sock = null;
+        byte[] tag = null;
+        byte[] stopPkt = new byte[HEADER_SIZE];
+        DatagramPacket stopDp = new DatagramPacket(stopPkt, HEADER_SIZE);
+        InetAddress dst = null;
+        int port = prefs.getRxPort();
+        boolean wasActive = false;
         try {
-            byte[] tag = authTag();
+            tag = authTag();
             if (tag == null) {
                 lastError = "empty token";
                 return;
@@ -174,12 +224,12 @@ final class AudioStreamer {
             sock = new DatagramSocket();
             sock.setTrafficClass(0xb8); // ef dscp for wifi wmm voice/video queue
             byte[] pkt = new byte[HEADER_SIZE + PCM_CHUNK];
-            byte[] stopPkt = new byte[HEADER_SIZE];
+            DatagramPacket outDp = new DatagramPacket(pkt, pkt.length);
             String cachedHost = "";
-            InetAddress dst = null;
-            int seq = 1;
             long lastSoundMs = 0L;
-            boolean wasActive = false;
+            boolean hasSound = false;
+            int negReads = 0;
+            long lastNetLogMs = 0L;
 
             record.startRecording();
             capturing.set(true);
@@ -187,9 +237,24 @@ final class AudioStreamer {
 
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 int read = record.read(pkt, HEADER_SIZE, PCM_CHUNK, AudioRecord.READ_BLOCKING);
-                if (read <= 0) {
+                if (read < 0) {
+                    negReads++;
+                    if (read == AudioRecord.ERROR_DEAD_OBJECT
+                            || read == AudioRecord.ERROR_INVALID_OPERATION
+                            || negReads >= 5) {
+                        lastError = "AudioRecord read error " + read;
+                        Log.e(TAG, lastError);
+                        break;
+                    }
+                    try { Thread.sleep(10L); } catch (InterruptedException ie) { break; }
                     continue;
                 }
+                if (read == 0) {
+                    try { Thread.sleep(10L); } catch (InterruptedException ie) { break; }
+                    continue;
+                }
+                negReads = 0;
+
                 int peak = 0;
                 for (int i = HEADER_SIZE; i + 1 < HEADER_SIZE + read; i += 2) {
                     int s = (short) ((pkt[i] & 0xff) | (pkt[i + 1] << 8));
@@ -198,30 +263,51 @@ final class AudioStreamer {
                 }
                 lastPeak.set(peak);
 
-                long now = System.currentTimeMillis();
+                long now = SystemClock.elapsedRealtime();
                 if (peak > SILENCE_THRESHOLD) {
                     lastSoundMs = now;
+                    hasSound = true;
                 }
-                boolean active = (now - lastSoundMs) <= SILENCE_HOLD_MS;
+                boolean active = hasSound && (now - lastSoundMs) <= SILENCE_HOLD_MS;
 
                 String h = prefs.getRxHost();
-                if (dst == null || !h.equals(cachedHost)) {
-                    cachedHost = h;
-                    dst = InetAddress.getByName(h);
-                }
-                int port = prefs.getRxPort();
-
+                port = prefs.getRxPort();
                 if (active) {
-                    streaming.set(true);
-                    wasActive = true;
-                    writeHeader(pkt, tag, seq++, prefs.getAliceVolume(), 0);
-                    sock.send(new DatagramPacket(pkt, HEADER_SIZE + read, dst, port));
-                    packetsSent.incrementAndGet();
+                    int flags = wasActive ? 0 : FLAG_START;
+                    try {
+                        if (dst == null || !h.equals(cachedHost)) {
+                            dst = InetAddress.getByName(h);
+                            cachedHost = h;
+                        }
+                        writeHeader(pkt, tag, nextSeq(), prefs.getAliceVolume(), flags);
+                        outDp.setData(pkt, 0, HEADER_SIZE + read);
+                        outDp.setAddress(dst);
+                        outDp.setPort(port);
+                        sock.send(outDp);
+                        streaming.set(true);
+                        wasActive = true;
+                        packetsSent.incrementAndGet();
+                        if (!lastError.isEmpty()) lastError = "";
+                    } catch (IOException ioe) {
+                        lastError = "udp: " + ioe.getMessage();
+                        if (now - lastNetLogMs >= 5000L) {
+                            lastNetLogMs = now;
+                            Log.w(TAG, "send failed: " + ioe.getMessage());
+                        }
+                        cachedHost = "";
+                        dst = null;
+                    }
                 } else if (wasActive) {
                     wasActive = false;
                     streaming.set(false);
-                    writeHeader(stopPkt, tag, seq++, 0, FLAG_STOP);
-                    sock.send(new DatagramPacket(stopPkt, HEADER_SIZE, dst, port));
+                    if (dst != null) {
+                        try {
+                            writeHeader(stopPkt, tag, nextSeq(), 0, FLAG_STOP);
+                            stopDp.setAddress(dst);
+                            stopDp.setPort(port);
+                            sock.send(stopDp);
+                        } catch (IOException ignored) {}
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -230,6 +316,16 @@ final class AudioStreamer {
                 Log.e(TAG, "AudioStreamer error: " + lastError, t);
             }
         } finally {
+            if (wasActive && sock != null && tag != null) {
+                try {
+                    if (dst == null) dst = InetAddress.getByName(prefs.getRxHost());
+                    writeHeader(stopPkt, tag, nextSeq(), 0, FLAG_STOP);
+                    stopDp.setAddress(dst);
+                    stopDp.setPort(port);
+                    sock.send(stopDp);
+                    sock.send(stopDp);
+                } catch (Throwable ignored) {}
+            }
             capturing.set(false);
             streaming.set(false);
             lastPeak.set(0);

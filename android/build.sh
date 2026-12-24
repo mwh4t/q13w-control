@@ -25,7 +25,7 @@ if [[ -z "$PLATFORM" ]]; then
 fi
 RES_PLATFORM="${RES_PLATFORM:-$PLATFORM}"
 if [[ -z "$D8_JAR" ]]; then
-    D8_JAR=$(find "$HOME/.gradle/caches" /Users/mwh4t/.gemini/antigravity/brain -name "r8*.jar" -type f 2>/dev/null | head -n 1 || true)
+    D8_JAR=$(find "$HOME/.gradle/caches" -name "r8*.jar" -type f 2>/dev/null | sort -V | tail -n 1 || true)
 fi
 if [[ -z "$APKSIG_JAR" ]]; then
     APKSIG_JAR=$(find "$HOME/.gradle/caches" -name "apksig-*.jar" ! -name "*sources*" -type f 2>/dev/null | sort -V | tail -n 1 || true)

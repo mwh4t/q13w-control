@@ -34,21 +34,23 @@ final class ControlPrefs {
     }
 
     private void ensureToken() {
-        String existing = sp.getString("mcp_token", "");
-        if (existing != null && !existing.isEmpty()) {
-            return;
-        }
-        String seed = readSeedFile();
-        if (seed == null || seed.length() < 16) {
-            byte[] buf = new byte[16];
-            new SecureRandom().nextBytes(buf);
-            StringBuilder sb = new StringBuilder(32);
-            for (byte b : buf) {
-                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+        synchronized (ControlPrefs.class) {
+            String existing = sp.getString("mcp_token", "");
+            if (existing != null && !existing.isEmpty()) {
+                return;
             }
-            seed = sb.toString();
+            String seed = readSeedFile();
+            if (seed == null || seed.length() < 16) {
+                byte[] buf = new byte[16];
+                new SecureRandom().nextBytes(buf);
+                StringBuilder sb = new StringBuilder(32);
+                for (byte b : buf) {
+                    sb.append(String.format(Locale.US, "%02x", b & 0xff));
+                }
+                seed = sb.toString();
+            }
+            sp.edit().putString("mcp_token", seed).apply();
         }
-        sp.edit().putString("mcp_token", seed).apply();
     }
 
     private static String readSeedFile() {
@@ -114,6 +116,14 @@ final class ControlPrefs {
 
     void setAliceVolume(int vol) {
         sp.edit().putInt("alice_volume", clamp(vol, 0, 100)).apply();
+    }
+
+    int getSavedAliceVolume() {
+        return clamp(sp.getInt("alice_saved_volume", DEFAULT_ALICE_VOL), 1, 100);
+    }
+
+    void setSavedAliceVolume(int vol) {
+        sp.edit().putInt("alice_saved_volume", clamp(vol, 1, 100)).apply();
     }
 
     String getRxHost() {

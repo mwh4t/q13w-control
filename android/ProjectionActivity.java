@@ -11,6 +11,7 @@ import android.util.Log;
 public class ProjectionActivity extends Activity {
     private static final String TAG = "Q13WControlProj";
     private static final int REQ_CODE = 1001;
+    private boolean delivered;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,9 +37,19 @@ public class ProjectionActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_CODE) {
+            delivered = true;
             ControlService.deliverProjection(this, resultCode, data);
         }
         finish();
         overridePendingTransition(0, 0);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (!delivered) {
+            delivered = true;
+            ControlService.deliverProjection(this, Activity.RESULT_CANCELED, null);
+        }
+        super.onDestroy();
     }
 }

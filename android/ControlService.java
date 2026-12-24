@@ -18,8 +18,10 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
+    static final String VERSION = "1.1.1";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
+    private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
 
     static volatile ControlService instance;
     static volatile McpServer activeMcp;
@@ -32,6 +34,13 @@ public class ControlService extends Service {
     private McpServer mcp;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean requestingProjection;
+    private int projRetries;
+    private final Runnable clearReqProj = () -> requestingProjection = false;
+    private final Runnable retryProj = () -> {
+        if (prefs != null && prefs.isStreamWanted() && streamer != null && !streamer.isCapturing()) {
+            ensureCaptureRunning();
+        }
+    };
 
     static TvAudioHal getHal() {
         if (sharedHal == null) {
@@ -63,21 +72,41 @@ public class ControlService extends Service {
             Log.w(TAG, "deliverProjection: service null");
             return;
         }
+        svc.handler.removeCallbacks(svc.clearReqProj);
         svc.requestingProjection = false;
         if (resultCode != Activity.RESULT_OK || data == null) {
             Log.w(TAG, "projection denied or cancelled: " + resultCode);
+            svc.scheduleProjectionRetry();
             return;
         }
         try {
             MediaProjectionManager mpm = (MediaProjectionManager) ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) return;
             MediaProjection mp = mpm.getMediaProjection(resultCode, data);
-            if (mp != null && svc.prefs.isStreamWanted()) {
-                svc.streamer.start(mp);
+            if (mp != null) {
+                if (svc.prefs.isStreamWanted()) {
+                    svc.projRetries = 0;
+                    svc.handler.removeCallbacks(svc.retryProj);
+                    svc.streamer.start(mp);
+                } else {
+                    try { mp.stop(); } catch (Throwable ignored) {}
+                }
             }
         } catch (Throwable t) {
             Log.e(TAG, "getMediaProjection failed", t);
+            svc.scheduleProjectionRetry();
         }
+    }
+
+    private void scheduleProjectionRetry() {
+        if (!prefs.isStreamWanted() || streamer.isCapturing()) return;
+        if (projRetries >= RETRY_DELAYS_MS.length) {
+            Log.w(TAG, "projection retry limit reached");
+            return;
+        }
+        long delay = RETRY_DELAYS_MS[projRetries++];
+        handler.removeCallbacks(retryProj);
+        handler.postDelayed(retryProj, delay);
     }
 
     @Override
@@ -87,6 +116,7 @@ public class ControlService extends Service {
         prefs = new ControlPrefs(this);
         hal = getHal();
         streamer = getStreamer(this);
+        streamer.setOnProjectionRevoked(() -> handler.post(this::scheduleProjectionRetry));
         startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
         mcp = new McpServer(this, prefs, hal);
@@ -97,6 +127,8 @@ public class ControlService extends Service {
     }
 
     void applyAudioMode() {
+        projRetries = 0;
+        handler.removeCallbacks(retryProj);
         String mode = prefs.getAudioMode();
         int delay = prefs.getDelayMs();
         int spkVol = prefs.getSpeakerVolume();
@@ -128,8 +160,11 @@ public class ControlService extends Service {
         } catch (Throwable t) {
             requestingProjection = false;
             Log.e(TAG, "cannot launch ProjectionActivity", t);
+            scheduleProjectionRetry();
+            return;
         }
-        handler.postDelayed(() -> requestingProjection = false, 5000L);
+        handler.removeCallbacks(clearReqProj);
+        handler.postDelayed(clearReqProj, 5000L);
     }
 
     @Override
@@ -141,6 +176,7 @@ public class ControlService extends Service {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (streamer != null) {
+            streamer.setOnProjectionRevoked(null);
             streamer.stop();
         }
         if (mcp != null) {

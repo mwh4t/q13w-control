@@ -1,11 +1,13 @@
 package local.q13w.control;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,11 +39,16 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private View statusDot;
+    private int lastDotColor;
     private TextView modeBothBtn, modeAliceBtn, modeProjBtn;
     private SliderRow delayRow, spkVolRow, aliceVolRow;
     private TextView testBtn;
     private TextView vMode, vCapture, vStream, vI2s, vTarget, vMcp, vCmd;
     private volatile boolean testing;
+
+    private interface StepListener {
+        void onStep(int delta);
+    }
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -59,7 +66,7 @@ public class MainActivity extends Activity {
         boolean focused;
         final View bar;
 
-        SliderRow(String label, int min, int max, Runnable onMinus, Runnable onPlus) {
+        SliderRow(String label, int min, int max, int step, StepListener onStep) {
             super(MainActivity.this);
             this.min = min;
             this.max = max;
@@ -97,8 +104,8 @@ public class MainActivity extends Activity {
 
             track = new TrackView();
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
-            tp.topMargin = dp(10);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(14));
+            tp.topMargin = dp(8);
             track.setLayoutParams(tp);
             col.addView(track);
 
@@ -113,11 +120,11 @@ public class MainActivity extends Activity {
                 if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
                 int mult = ev.getRepeatCount() >= 3 ? 4 : 1;
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    for (int i = 0; i < mult; i++) onMinus.run();
+                    onStep.onStep(-step * mult);
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    for (int i = 0; i < mult; i++) onPlus.run();
+                    onStep.onStep(step * mult);
                     return true;
                 }
                 return false;
@@ -149,18 +156,20 @@ public class MainActivity extends Activity {
             @Override
             protected void onDraw(Canvas c) {
                 float w = getWidth();
+                float pad = dp(6);
+                float usable = Math.max(1f, w - 2f * pad);
                 float h = dp(3);
                 float cy = getHeight() / 2f;
                 float r = h / 2f;
                 paint.setColor(0xFF2B2E35);
-                c.drawRoundRect(0, cy - r, w, cy + r, r, r, paint);
+                c.drawRoundRect(pad, cy - r, pad + usable, cy + r, r, r, paint);
                 float frac = max > min ? (float) (value - min) / (max - min) : 0f;
                 if (frac < 0f) frac = 0f;
                 if (frac > 1f) frac = 1f;
-                float x = frac * w;
+                float x = pad + frac * usable;
                 paint.setColor(focused ? TEXT : 0xFF8C929E);
-                if (x > 0) {
-                    c.drawRoundRect(0, cy - r, x, cy + r, r, r, paint);
+                if (x > pad) {
+                    c.drawRoundRect(pad, cy - r, x, cy + r, r, r, paint);
                 }
                 paint.setColor(focused ? TEXT : 0xFFC8CCD4);
                 c.drawCircle(x, cy, focused ? dp(5) : dp(4), paint);
@@ -197,7 +206,7 @@ public class MainActivity extends Activity {
         TextView title = makeText("q13w control", 24, TEXT, true);
         header.addView(title);
 
-        TextView ver = makeText("  1.1", 14, DIM, false);
+        TextView ver = makeText("  " + ControlService.VERSION, 14, DIM, false);
         ver.setTypeface(Typeface.MONOSPACE);
         header.addView(ver);
 
@@ -236,12 +245,9 @@ public class MainActivity extends Activity {
         seg.addView(modeProjBtn);
         left.addView(seg);
 
-        delayRow = new SliderRow("задержка проектора", 0, ControlPrefs.MAX_DELAY_MS,
-            () -> stepDelay(-5), () -> stepDelay(5));
-        spkVolRow = new SliderRow("громкость проектора", 0, 100,
-            () -> stepSpkVol(-2), () -> stepSpkVol(2));
-        aliceVolRow = new SliderRow("громкость алисы", 0, 100,
-            () -> stepAliceVol(-5), () -> stepAliceVol(5));
+        delayRow = new SliderRow("задержка проектора", 0, ControlPrefs.MAX_DELAY_MS, 5, this::stepDelay);
+        spkVolRow = new SliderRow("громкость проектора", 0, 100, 2, this::stepSpkVol);
+        aliceVolRow = new SliderRow("громкость алисы", 0, 100, 5, this::stepAliceVol);
 
         left.addView(delayRow);
         left.addView(spkVolRow);
@@ -255,11 +261,73 @@ public class MainActivity extends Activity {
         actions.setLayoutParams(actLp);
 
         testBtn = makeActionBtn("тест", this::runSyncTest, 0);
+        TextView lightBtn = makeActionBtn("свет и шум", () -> AppLauncher.openApp(this, "light"), dp(8));
+        TextView btBtn = makeActionBtn("bluetooth", () -> AppLauncher.openApp(this, "bluetooth"), dp(8));
+        TextView resetBtn = makeActionBtn("сброс", this::resetDefaults, dp(8));
         actions.addView(testBtn);
-        actions.addView(makeActionBtn("свет и шум", () -> AppLauncher.openApp(this, "light"), dp(8)));
-        actions.addView(makeActionBtn("bluetooth", () -> AppLauncher.openApp(this, "bluetooth"), dp(8)));
-        actions.addView(makeActionBtn("сброс", this::resetDefaults, dp(8)));
+        actions.addView(lightBtn);
+        actions.addView(btBtn);
+        actions.addView(resetBtn);
         left.addView(actions);
+
+        // deterministic d-pad focus graph
+        modeBothBtn.setId(View.generateViewId());
+        modeAliceBtn.setId(View.generateViewId());
+        modeProjBtn.setId(View.generateViewId());
+        delayRow.setId(View.generateViewId());
+        spkVolRow.setId(View.generateViewId());
+        aliceVolRow.setId(View.generateViewId());
+        testBtn.setId(View.generateViewId());
+        lightBtn.setId(View.generateViewId());
+        btBtn.setId(View.generateViewId());
+        resetBtn.setId(View.generateViewId());
+
+        modeBothBtn.setNextFocusLeftId(modeBothBtn.getId());
+        modeBothBtn.setNextFocusRightId(modeAliceBtn.getId());
+        modeAliceBtn.setNextFocusLeftId(modeBothBtn.getId());
+        modeAliceBtn.setNextFocusRightId(modeProjBtn.getId());
+        modeProjBtn.setNextFocusLeftId(modeAliceBtn.getId());
+        modeProjBtn.setNextFocusRightId(modeProjBtn.getId());
+
+        modeBothBtn.setNextFocusUpId(modeBothBtn.getId());
+        modeAliceBtn.setNextFocusUpId(modeAliceBtn.getId());
+        modeProjBtn.setNextFocusUpId(modeProjBtn.getId());
+        modeBothBtn.setNextFocusDownId(delayRow.getId());
+        modeAliceBtn.setNextFocusDownId(delayRow.getId());
+        modeProjBtn.setNextFocusDownId(delayRow.getId());
+
+        delayRow.setNextFocusUpId(modeBothBtn.getId());
+        delayRow.setNextFocusDownId(spkVolRow.getId());
+        delayRow.setNextFocusLeftId(delayRow.getId());
+        delayRow.setNextFocusRightId(delayRow.getId());
+
+        spkVolRow.setNextFocusUpId(delayRow.getId());
+        spkVolRow.setNextFocusDownId(aliceVolRow.getId());
+        spkVolRow.setNextFocusLeftId(spkVolRow.getId());
+        spkVolRow.setNextFocusRightId(spkVolRow.getId());
+
+        aliceVolRow.setNextFocusUpId(spkVolRow.getId());
+        aliceVolRow.setNextFocusDownId(testBtn.getId());
+        aliceVolRow.setNextFocusLeftId(aliceVolRow.getId());
+        aliceVolRow.setNextFocusRightId(aliceVolRow.getId());
+
+        testBtn.setNextFocusUpId(aliceVolRow.getId());
+        lightBtn.setNextFocusUpId(aliceVolRow.getId());
+        btBtn.setNextFocusUpId(aliceVolRow.getId());
+        resetBtn.setNextFocusUpId(aliceVolRow.getId());
+        testBtn.setNextFocusDownId(testBtn.getId());
+        lightBtn.setNextFocusDownId(lightBtn.getId());
+        btBtn.setNextFocusDownId(btBtn.getId());
+        resetBtn.setNextFocusDownId(resetBtn.getId());
+
+        testBtn.setNextFocusLeftId(testBtn.getId());
+        testBtn.setNextFocusRightId(lightBtn.getId());
+        lightBtn.setNextFocusLeftId(testBtn.getId());
+        lightBtn.setNextFocusRightId(btBtn.getId());
+        btBtn.setNextFocusLeftId(lightBtn.getId());
+        btBtn.setNextFocusRightId(resetBtn.getId());
+        resetBtn.setNextFocusLeftId(btBtn.getId());
+        resetBtn.setNextFocusRightId(resetBtn.getId());
 
         body.addView(left);
 
@@ -335,7 +403,16 @@ public class MainActivity extends Activity {
         int next = ControlPrefs.clamp(prefs.getSpeakerVolume() + delta, 0, 100);
         prefs.setSpeakerVolume(next);
         if (!ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int target = Math.round((next / 100f) * max);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            }
             hal.setSpeakerVolume(next);
+            if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
+                hal.setSpeakerDelayMs(prefs.getDelayMs());
+            }
         }
         updateControls();
         refreshTelemetry();
@@ -410,6 +487,8 @@ public class MainActivity extends Activity {
     }
 
     private void setDotColor(int color) {
+        if (lastDotColor == color) return;
+        lastDotColor = color;
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
         d.setColor(color);

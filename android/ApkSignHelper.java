@@ -37,7 +37,7 @@ public class ApkSignHelper {
         new ApkSigner.Builder(Collections.singletonList(signer))
             .setInputApk(inApk)
             .setOutputApk(outApk)
-            .setMinSdkVersion(26)
+            .setMinSdkVersion(29)
             .setV1SigningEnabled(true)
             .setV2SigningEnabled(true)
             .setV3SigningEnabled(true)

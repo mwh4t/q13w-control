@@ -102,6 +102,16 @@ final class TvAudioHal {
     }
 
     private synchronized int hwInvoke(int... words) throws Exception {
+        try {
+            return hwInvokeOnce(words);
+        } catch (Exception first) {
+            Log.w(TAG, "hwInvoke failed, reconnecting: " + first.getMessage());
+            hwBinder = null;
+            return hwInvokeOnce(words);
+        }
+    }
+
+    private synchronized int hwInvokeOnce(int... words) throws Exception {
         if (hwBinder == null) init();
         if (hwBinder == null) {
             throw new IllegalStateException("IHwtvmw unavailable: " + lastError);
@@ -315,11 +325,15 @@ final class TvAudioHal {
             .setBufferSizeInBytes(pcm.length * 2)
             .build();
         try {
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                Log.e(TAG, "playSyncTest: AudioTrack not initialized");
+                return false;
+            }
             track.write(pcm, 0, pcm.length);
             track.play();
             long durMs = (total * 1000L) / rate;
             Thread.sleep(durMs + 350L);
-            track.stop();
+            try { track.stop(); } catch (Throwable ignored) {}
             return true;
         } catch (Throwable t) {
             Log.e(TAG, "playSyncTest failed", t);

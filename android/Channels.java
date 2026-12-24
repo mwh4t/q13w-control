@@ -81,19 +81,30 @@ final class Channels {
     static Channel resolve(String query) {
         String q = normalize(query);
         if (q.isEmpty()) return null;
+        // exact channel number ("19", "канал 19", "19 канал")
+        String numStr = q.replaceAll("^канал\\s+|\\s+канал$", "").trim();
+        if (numStr.matches("\\d{1,2}")) {
+            int n = Integer.parseInt(numStr);
+            for (Channel c : ALL) {
+                if (c.number == n) return c;
+            }
+            return null;
+        }
+        if ("канал".equals(q) || "телеканал".equals(q)) return null;
         for (Channel c : ALL) {
             if (q.equals(normalize(c.name))) return c;
             for (String a : c.aliases) {
                 if (q.equals(normalize(a))) return c;
             }
         }
-        // fallback substring match for longer queries
+        // fallback word-boundary match for longer queries
+        String pq = " " + q + " ";
         for (Channel c : ALL) {
             String nm = normalize(c.name);
-            if (q.length() >= 3 && (nm.contains(q) || q.contains(nm))) return c;
+            if (nm.length() >= 3 && (pq.contains(" " + nm + " ") || (" " + nm + " ").contains(pq))) return c;
             for (String a : c.aliases) {
                 String na = normalize(a);
-                if (na.length() >= 3 && q.contains(na)) return c;
+                if (na.length() >= 3 && !"канал".equals(na) && pq.contains(" " + na + " ")) return c;
             }
         }
         return null;

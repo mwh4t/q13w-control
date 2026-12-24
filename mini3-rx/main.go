@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"io"
 	"log"
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -18,6 +21,7 @@ const (
 	magic      = "Q13A"
 	headerSize = 16
 	flagStop   = 1
+	flagStart  = 2
 )
 
 func envStr(key, def string) string {
@@ -61,6 +65,7 @@ func scalePCM(dst, src []byte, gainPct uint16) {
 }
 
 type player struct {
+	mu       sync.Mutex
 	device   string
 	bufferUS int
 	periodUS int
@@ -69,11 +74,13 @@ type player struct {
 	prebuf   [][]byte
 }
 
-func (p *player) isOpen() bool {
-	return p.stdin != nil
+func (p *player) hasPendingOrOpen() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stdin != nil || len(p.prebuf) > 0
 }
 
-func (p *player) open() error {
+func (p *player) openLocked() error {
 	args := []string{
 		"-q",
 		"-D", p.device,
@@ -99,7 +106,7 @@ func (p *player) open() error {
 	log.Printf("aplay started (pid=%d device=%s buf=%dus)", cmd.Process.Pid, p.device, p.bufferUS)
 	for _, chunk := range p.prebuf {
 		if _, err := p.stdin.Write(chunk); err != nil {
-			p.close("write prebuf failed")
+			p.closeLocked("write prebuf failed")
 			return err
 		}
 	}
@@ -108,12 +115,14 @@ func (p *player) open() error {
 }
 
 func (p *player) write(pcm []byte, prebufPackets int) {
-	if !p.isOpen() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stdin == nil {
 		cp := make([]byte, len(pcm))
 		copy(cp, pcm)
 		p.prebuf = append(p.prebuf, cp)
 		if len(p.prebuf) >= prebufPackets {
-			if err := p.open(); err != nil {
+			if err := p.openLocked(); err != nil {
 				log.Printf("aplay open error: %v", err)
 				p.prebuf = p.prebuf[:0]
 			}
@@ -122,19 +131,38 @@ func (p *player) write(pcm []byte, prebufPackets int) {
 	}
 	if _, err := p.stdin.Write(pcm); err != nil {
 		log.Printf("aplay write error: %v", err)
-		p.close("write error")
+		p.closeLocked("write error")
 	}
 }
 
 func (p *player) close(reason string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closeLocked(reason)
+}
+
+func (p *player) closeLocked(reason string) {
 	p.prebuf = p.prebuf[:0]
 	if p.stdin != nil {
 		_ = p.stdin.Close()
 		p.stdin = nil
 	}
 	if p.cmd != nil {
-		_ = p.cmd.Wait()
+		cmd := p.cmd
 		p.cmd = nil
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(1 * time.Second):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-done
+		}
 		log.Printf("aplay stopped (%s)", reason)
 	}
 }
@@ -153,8 +181,8 @@ func main() {
 
 	pl := &player{
 		device:   envStr("Q13W_AUDIO_DEVICE", "speakers"),
-		bufferUS: envInt("Q13W_AUDIO_BUFFER_US", 40000),
-		periodUS: envInt("Q13W_AUDIO_PERIOD_US", 10000),
+		bufferUS: envInt("Q13W_AUDIO_BUFFER_US", 60000),
+		periodUS: envInt("Q13W_AUDIO_PERIOD_US", 15000),
 	}
 
 	addr, err := net.ResolveUDPAddr("udp", listen)
@@ -166,35 +194,51 @@ func main() {
 		log.Fatalf("listen udp: %v", err)
 	}
 	_ = conn.SetReadBuffer(131072)
-	defer conn.Close()
 
+	var shuttingDown atomic.Bool
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
-		pl.close("signal")
-		os.Exit(0)
+		shuttingDown.Store(true)
+		_ = conn.Close()
 	}()
 
-	log.Printf("q13w-audio-rx listening on %s (device=%s buf=%dus idle=%s)", listen, pl.device, pl.bufferUS, idle)
+	log.Printf("q13w-audio-rx listening on %s (device=%s buf=%dus period=%dus idle=%s)",
+		listen, pl.device, pl.bufferUS, pl.periodUS, idle)
 
 	buf := make([]byte, 8192)
 	scaled := make([]byte, 8192)
 	var lastSeq uint32
 	hasSeq := false
-	lastPkt := time.Time{}
+	var lastValidPkt time.Time
 
 	for {
-		if pl.isOpen() || len(pl.prebuf) > 0 {
-			_ = conn.SetReadDeadline(time.Now().Add(idle))
+		if pl.hasPendingOrOpen() {
+			if !lastValidPkt.IsZero() {
+				deadline := lastValidPkt.Add(idle)
+				if !time.Now().Before(deadline) {
+					pl.close("idle")
+					hasSeq = false
+					lastValidPkt = time.Time{}
+					continue
+				}
+				_ = conn.SetReadDeadline(deadline)
+			} else {
+				_ = conn.SetReadDeadline(time.Now().Add(idle))
+			}
 		} else {
 			_ = conn.SetReadDeadline(time.Time{})
 		}
 		n, _, err := conn.ReadFromUDP(buf)
 		if err != nil {
+			if shuttingDown.Load() {
+				break
+			}
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				pl.close("idle")
 				hasSeq = false
+				lastValidPkt = time.Time{}
 				continue
 			}
 			continue
@@ -202,7 +246,7 @@ func main() {
 		if n < headerSize || string(buf[:4]) != magic {
 			continue
 		}
-		if buf[4] != authTag[0] || buf[5] != authTag[1] || buf[6] != authTag[2] || buf[7] != authTag[3] {
+		if subtle.ConstantTimeCompare(buf[4:8], authTag) != 1 {
 			continue
 		}
 		seq := binary.BigEndian.Uint32(buf[8:12])
@@ -212,19 +256,24 @@ func main() {
 		if flags&flagStop != 0 {
 			pl.close("stop flag")
 			hasSeq = false
+			lastValidPkt = time.Time{}
 			continue
 		}
 		payload := buf[headerSize:n]
 		if len(payload) == 0 || len(payload)%4 != 0 {
 			continue
 		}
-		if hasSeq && seq <= lastSeq && (lastSeq-seq) < 100000 {
+		diff := int32(seq - lastSeq)
+		if flags&flagStart != 0 {
+			if hasSeq && diff <= 0 && diff > -16 {
+				continue
+			}
+		} else if hasSeq && diff <= 0 && diff > -100000 {
 			continue
 		}
 		lastSeq = seq
 		hasSeq = true
-		lastPkt = time.Now()
-		_ = lastPkt
+		lastValidPkt = time.Now()
 
 		if len(scaled) < len(payload) {
 			scaled = make([]byte, len(payload))
@@ -232,4 +281,5 @@ func main() {
 		scalePCM(scaled[:len(payload)], payload, gain)
 		pl.write(scaled[:len(payload)], prebufPackets)
 	}
+	pl.close("signal")
 }
