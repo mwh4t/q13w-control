@@ -97,12 +97,12 @@ adb shell am start -n local.q13w.control/.MainActivity
     "set_volume",
     "get_status"
   ],
-  "timeout_ms": 10000,
+  "timeout_ms": 1500,
   "max_result_chars": 4000
 }
 ```
 
-проверка: `quasar-bridge -config config.json -check-mcp`.
+короткий `timeout_ms: 1500` нужен, чтобы при выключенном проекторе запросы к нейросети не ждали по 10 секунд. проверка: `quasar-bridge -config config.json -check-mcp`.
 </details>
 
 ## безопасность

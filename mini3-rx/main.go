@@ -177,12 +177,12 @@ func main() {
 
 	listen := envStr("Q13W_AUDIO_LISTEN", ":48001")
 	idle := time.Duration(envInt("Q13W_AUDIO_IDLE_MS", 3000)) * time.Millisecond
-	prebufPackets := envInt("Q13W_AUDIO_PREBUF", 4)
+	prebufPackets := envInt("Q13W_AUDIO_PREBUF", 5)
 
 	pl := &player{
 		device:   envStr("Q13W_AUDIO_DEVICE", "speakers"),
-		bufferUS: envInt("Q13W_AUDIO_BUFFER_US", 60000),
-		periodUS: envInt("Q13W_AUDIO_PERIOD_US", 15000),
+		bufferUS: envInt("Q13W_AUDIO_BUFFER_US", 80000),
+		periodUS: envInt("Q13W_AUDIO_PERIOD_US", 20000),
 	}
 
 	addr, err := net.ResolveUDPAddr("udp", listen)

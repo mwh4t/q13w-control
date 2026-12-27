@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
@@ -18,7 +19,7 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "1.1.1";
+    static final String VERSION = "1.1.2";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
@@ -135,6 +136,7 @@ public class ControlService extends Service {
         Log.i(TAG, "applyAudioMode mode=" + mode + " delay=" + delay + " spkVol=" + spkVol);
 
         if (ControlPrefs.MODE_BOTH.equals(mode)) {
+            syncStreamMusicVolume(spkVol);
             hal.applyDualAudio(true, delay, spkVol);
             ensureCaptureRunning();
         } else if (ControlPrefs.MODE_ALICE.equals(mode)) {
@@ -143,10 +145,19 @@ public class ControlService extends Service {
             ensureCaptureRunning();
         } else {
             streamer.stop();
+            syncStreamMusicVolume(spkVol);
             hal.setSpeakerDelayMs(0);
             hal.setSpeakerVolume(spkVol);
             hal.setSpeakerMuted(false);
         }
+    }
+
+    private void syncStreamMusicVolume(int pct) {
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        int target = Math.round((ControlPrefs.clamp(pct, 0, 100) / 100f) * max);
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
     }
 
     private void ensureCaptureRunning() {

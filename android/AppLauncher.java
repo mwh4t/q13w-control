@@ -36,6 +36,10 @@ final class AppLauncher {
             case "tv":
             case "эфир":
             case "тв":
+            case "кинопоиск тв":
+            case "телевизор":
+            case "телевидение":
+            case "каналы":
                 return openTvChannel(ctx, null) ? "Открыл эфир Кинопоиска" : "Не удалось открыть эфир";
             case "vlc":
                 return startPackage(ctx, PKG_VLC) ? "Открыл VLC" : "VLC не найден";
@@ -49,12 +53,17 @@ final class AppLauncher {
             case "bluetooth":
             case "bt":
             case "блютуз":
+            case "блютус":
                 i = new Intent("android.settings.BLUETOOTH_SETTINGS");
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 return startSafe(ctx, i) ? "Открыл настройки Bluetooth" : "Не удалось открыть Bluetooth";
             case "light":
             case "свет":
             case "шум":
+            case "свет и шум":
+            case "яркость":
+            case "вентилятор":
+            case "вентиляторы":
                 i = new Intent("android.settings.BRIGHT_SETTINGS");
                 i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.activity.BrightActivity"));
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -67,12 +76,23 @@ final class AppLauncher {
                 return startSafe(ctx, i) ? "Открыл коррекцию трапеции" : "Не удалось открыть трапецию";
             case "home":
             case "домой":
+            case "главное меню":
+            case "главный экран":
+            case "меню":
+            case "рабочий стол":
+            case "launcher":
+            case "desktop":
                 i = new Intent(Intent.ACTION_MAIN);
                 i.addCategory(Intent.CATEGORY_HOME);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 return startSafe(ctx, i) ? "Вышел на главный экран" : "Не удалось открыть главный экран";
             case "control":
             case "настройки":
+            case "настройки проектора":
+            case "q13w":
+            case "q13w control":
+            case "звук":
+            case "двойной звук":
                 i = new Intent(ctx, MainActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 return startSafe(ctx, i) ? "Открыл Q13W Control" : "Не удалось открыть Q13W Control";

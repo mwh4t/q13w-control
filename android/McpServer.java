@@ -354,13 +354,12 @@ final class McpServer {
             case "set_dual_audio": {
                 String mode = prefs.getAudioMode();
                 if (!args.isNull("mode")) {
-                    String m = args.optString("mode", "").trim().toLowerCase(Locale.ROOT);
-                    if (!ControlPrefs.MODE_BOTH.equals(m)
-                            && !ControlPrefs.MODE_ALICE.equals(m)
-                            && !ControlPrefs.MODE_PROJECTOR.equals(m)) {
-                        text = "Неизвестный режим: " + m + ". Доступны: both, alice, projector.";
+                    String m = normalizeMode(args.optString("mode", ""));
+                    if (m == null) {
+                        String raw = args.optString("mode", "").trim();
+                        text = "Неизвестный режим: " + raw + ". Доступны: both, alice, projector.";
                         isErr = true;
-                        prefs.setLastCommand("mode? " + m);
+                        prefs.setLastCommand("mode? " + raw);
                         break;
                     }
                     mode = m;
@@ -519,6 +518,31 @@ final class McpServer {
     private JSONObject rpcError(Object id, int code, String msg) throws JSONException {
         return new JSONObject().put("jsonrpc", "2.0").put("id", id)
             .put("error", new JSONObject().put("code", code).put("message", msg));
+    }
+
+    private static String normalizeMode(String raw) {
+        String m = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        switch (m) {
+            case "both":
+            case "оба":
+            case "двойной":
+            case "dual":
+            case "all":
+                return ControlPrefs.MODE_BOTH;
+            case "alice":
+            case "алиса":
+            case "колонка":
+            case "мини":
+            case "mini3":
+                return ControlPrefs.MODE_ALICE;
+            case "projector":
+            case "проектор":
+            case "speaker":
+            case "динамики":
+                return ControlPrefs.MODE_PROJECTOR;
+            default:
+                return null;
+        }
     }
 
     private static String readLine(InputStream in) throws IOException {
