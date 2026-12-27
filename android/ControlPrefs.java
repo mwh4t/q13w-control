@@ -126,6 +126,23 @@ final class ControlPrefs {
         sp.edit().putInt("alice_saved_volume", clamp(vol, 1, 100)).apply();
     }
 
+    String getDefaultProfile() {
+        String p = sp.getString("default_profile", "");
+        return p == null ? "" : p.trim();
+    }
+
+    void setDefaultProfile(String name) {
+        sp.edit().putString("default_profile", name == null ? "" : name.trim()).apply();
+    }
+
+    boolean isAutoProfileEnabled() {
+        return sp.getBoolean("auto_profile_enabled", true);
+    }
+
+    void setAutoProfileEnabled(boolean enabled) {
+        sp.edit().putBoolean("auto_profile_enabled", enabled).apply();
+    }
+
     String getRxHost() {
         return sp.getString("rx_host", DEFAULT_RX_HOST);
     }

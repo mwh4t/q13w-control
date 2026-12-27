@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.PowerManager;
 import android.util.Log;
 import java.util.Locale;
 
@@ -16,6 +17,15 @@ final class AppLauncher {
 
     static boolean openTvChannel(Context ctx, Channels.Channel ch) {
         String uri = ch == null ? "kpatv://tv" : "kpatv://tv?channel_id=" + ch.contentId;
+        ProfileAutoSelectService.armForKinopoisk(uri);
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+        i.setPackage(PKG_KINOPOISK);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return startSafe(ctx, i);
+    }
+
+    static boolean reopenTvChannelUri(Context ctx, String uri) {
+        if (uri == null || uri.isEmpty()) return false;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
         i.setPackage(PKG_KINOPOISK);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -32,6 +42,7 @@ final class AppLauncher {
                 return startPackage(ctx, PKG_YOUTUBE) ? "Открыл YouTube" : "YouTube не найден";
             case "kinopoisk":
             case "кинопоиск":
+                ProfileAutoSelectService.armForKinopoisk(null);
                 return startPackage(ctx, PKG_KINOPOISK) ? "Открыл Кинопоиск" : "Кинопоиск не найден";
             case "tv":
             case "эфир":
@@ -119,8 +130,24 @@ final class AppLauncher {
         return startSafe(ctx, i);
     }
 
+    @SuppressWarnings("deprecation")
+    private static void wakeScreen(Context ctx) {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            PowerManager.WakeLock wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                    | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                    | PowerManager.ON_AFTER_RELEASE,
+                "q13w:wake");
+            wl.acquire(1500L);
+            wl.release();
+        } catch (Throwable ignored) {}
+    }
+
     private static boolean startSafe(Context ctx, Intent i) {
         try {
+            wakeScreen(ctx);
             ctx.startActivity(i);
             return true;
         } catch (Throwable t) {

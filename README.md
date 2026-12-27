@@ -30,6 +30,7 @@ bluetooth a2dp здесь намеренно не используется: шт
 - **раздельные громкости** - встроенные динамики проектора (`0-100`) и поток на мини 3 (`0-100`)
 - **встроенный тест** - 5 коротких щелчков 900 гц через тот же тракт `USAGE_MEDIA`, что и youtube с кинопоиском
 - **тихий автозапуск** - foreground-сервис поднимается при загрузке; после однократной выдачи `PROJECT_MEDIA allow` и `SYSTEM_ALERT_WINDOW allow` по adb захват стартует без всплывающих окон
+- **автовыбор профиля** - опциональный `AccessibilityService` (`ProfileAutoSelectService`) автоматически пропускает экран выбора профиля в кинопоиске (`SelectFamilyAccountActivity`) через `ACTION_CLICK` при старте приложения, не мешая ручному переключению профилей позже; при запуске тв-канала страхует переход, повторно открывая канал, если после выбора профиля кинопоиск ушёл на главную
 - **mcp-сервер в локальной сети** - защищённый bearer-токеном `streamable_http` на `:8765/mcp` для `quasar-bridge`:
   - `open_tv_channel` - 20 федеральных тв-каналов через `ru.kinopoisk.tv` (`kpatv://tv?channel_id=...`), понимает названия, алиасы и номера `1-20`
   - `open_app` - `youtube`, `kinopoisk`, `tv`, `vlc`, `airscreen`, `hdmi`, `bluetooth`, `light`, `keystone`, `home`, `control`
@@ -73,10 +74,12 @@ adb install -r /tmp/Q13W-Control.apk
 adb shell pm grant local.q13w.control android.permission.RECORD_AUDIO
 adb shell appops set local.q13w.control PROJECT_MEDIA allow
 adb shell appops set local.q13w.control SYSTEM_ALERT_WINDOW allow
+adb shell settings put secure enabled_accessibility_services local.q13w.control/.ProfileAutoSelectService
+adb shell settings put secure accessibility_enabled 1
 adb shell am start -n local.q13w.control/.MainActivity
 ```
 
-после настройки временный adb можно закрыть.
+две команды `settings put secure ...` опциональны: они включают автовыбор профиля в кинопоиске. имя профиля по умолчанию можно задать через mcp (`set_dual_audio` с полем `default_profile`). после настройки временный adb можно закрыть.
 </details>
 
 <details>

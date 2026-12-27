@@ -274,14 +274,16 @@ final class McpServer {
             new JSONArray().put("app")));
 
         tools.put(toolDef("set_dual_audio",
-            "Настроить вывод звука проектора: mode (both — оба, alice — только Алиса, projector — только проектор), задержка динамиков Q13W (0-250 мс), громкость проектора (0-100) и громкость Алисы (0-100). Поддерживает также enabled=true/false.",
+            "Настроить вывод звука проектора: mode (both — оба, alice — только Алиса, projector — только проектор), задержка динамиков Q13W (0-250 мс), громкость проектора (0-100), громкость Алисы (0-100), auto_profile (вкл/выкл автовыбор профиля) и default_profile (имя профиля по умолчанию для Кинопоиска). Поддерживает также enabled=true/false.",
             new JSONObject()
                 .put("mode", new JSONObject().put("type", "string")
                     .put("enum", new JSONArray().put("both").put("alice").put("projector")))
                 .put("enabled", new JSONObject().put("type", "boolean"))
                 .put("delay_ms", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 250))
                 .put("speaker_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100))
-                .put("alice_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)),
+                .put("alice_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100))
+                .put("auto_profile", new JSONObject().put("type", "boolean"))
+                .put("default_profile", new JSONObject().put("type", "string")),
             new JSONArray()));
 
         tools.put(toolDef("set_volume",
@@ -379,6 +381,12 @@ final class McpServer {
                 prefs.setDelayMs(delay);
                 prefs.setSpeakerVolume(spkVol);
                 prefs.setAliceVolume(aliceVol);
+                if (!args.isNull("auto_profile")) {
+                    prefs.setAutoProfileEnabled(args.optBoolean("auto_profile"));
+                }
+                if (!args.isNull("default_profile")) {
+                    prefs.setDefaultProfile(args.optString("default_profile", ""));
+                }
                 ControlService.applyCurrentMode(ctx);
                 TvAudioHal.Status st = hal.readStatus(ctx);
                 String modeRu = ControlPrefs.MODE_BOTH.equals(mode) ? "оба"
@@ -497,6 +505,9 @@ final class McpServer {
                 j.put("media_volume", st.musicVol);
                 j.put("media_volume_max", st.musicMax);
                 j.put("tv_channels_count", Channels.ALL.size());
+                j.put("auto_profile_enabled", prefs.isAutoProfileEnabled());
+                j.put("accessibility_active", ProfileAutoSelectService.isActive());
+                j.put("default_profile", prefs.getDefaultProfile());
                 j.put("last_command", prefs.getLastCommand());
                 text = j.toString();
                 prefs.setLastCommand("status");

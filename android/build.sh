@@ -40,7 +40,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/q13control.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 keys="${KEY_DIR:-$HOME/Library/Application Support/hackalice/q13w-control}"
-mkdir -p "$work"/{classes,dex,art,gen,signer,res/drawable-nodpi}
+mkdir -p "$work"/{classes,dex,art,gen,signer,res/drawable-nodpi,res/xml}
+cp -f res/xml/profile_accessibility.xml "$work/res/xml/"
 
 javac -encoding UTF-8 --release 11 -d "$work/art" Tile.java
 java -Djava.awt.headless=true -cp "$work/art" local.q13w.control.Tile "$work/res/drawable-nodpi"
@@ -51,7 +52,8 @@ java -Djava.awt.headless=true -cp "$work/art" local.q13w.control.Tile "$work/res
 javac -encoding UTF-8 --release 11 -cp "$PLATFORM" -d "$work/classes" \
     "$work/gen/local/q13w/control/R.java" \
     AppLauncher.java AudioStreamer.java BootReceiver.java Channels.java ControlPrefs.java \
-    ControlService.java MainActivity.java McpServer.java ProjectionActivity.java TvAudioHal.java
+    ControlService.java MainActivity.java McpServer.java ProfileAutoSelectService.java \
+    ProjectionActivity.java TvAudioHal.java
 
 java -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 29 --lib "$PLATFORM" \
     --output "$work/dex" $(find "$work/classes" -name "*.class")

@@ -1,5 +1,11 @@
 # история изменений
 
+## v1.2.0 - 2026-12-27
+
+- добавлен тихий `AccessibilityService` (`ProfileAutoSelectService`) для автовыбора профиля по умолчанию в кинопоиске (`SelectFamilyAccountActivity`) по дереву доступности через `ACTION_CLICK` в первые 18 с после запуска приложения; при запуске тв-канала с показом окна выбора профиля сервис запоминает `channelUri` и повторно открывает канал, если кинопоиск сбросил переход на главную (`HomeActivity`)
+- `AppLauncher`: пробуждение экрана (`wakeScreen`) перед запуском приложения из заставки, армирование `ProfileAutoSelectService` (`armForKinopoisk`) для кинопоиска и тв-каналов, фолбэк-повтор `reopenTvChannelUri` без цикла
+- `ControlPrefs` и `McpServer`: добавлены настройки `auto_profile` и `default_profile` в `set_dual_audio` и поля `auto_profile_enabled`, `accessibility_active`, `default_profile` в `get_status`
+
 ## v1.1.3 - 2026-12-27
 
 - `AppLauncher`: для `bluetooth` добавлен фолбэк на `com.zvt.settings/.navigator.MainActivity` (штатная боковая панель «Network & Bluetooth» на touyinger q13w) и `android.settings.SETTINGS`
