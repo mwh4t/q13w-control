@@ -318,21 +318,32 @@ final class TvAudioHal {
             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build();
+        int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+        int bufSize = Math.max(minBuf > 0 ? minBuf * 2 : 16384, 16384);
         AudioTrack track = new AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(fmt)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(pcm.length * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(bufSize)
             .build();
         try {
             if (track.getState() != AudioTrack.STATE_INITIALIZED) {
                 Log.e(TAG, "playSyncTest: AudioTrack not initialized");
                 return false;
             }
-            track.write(pcm, 0, pcm.length);
             track.play();
-            long durMs = (total * 1000L) / rate;
-            Thread.sleep(durMs + 350L);
+            int off = 0;
+            int chunk = 4096;
+            while (off < pcm.length) {
+                int len = Math.min(chunk, pcm.length - off);
+                int w = track.write(pcm, off, len, AudioTrack.WRITE_BLOCKING);
+                if (w < 0) {
+                    Log.e(TAG, "playSyncTest: write error " + w);
+                    return false;
+                }
+                off += w;
+            }
+            Thread.sleep(350L);
             try { track.stop(); } catch (Throwable ignored) {}
             return true;
         } catch (Throwable t) {

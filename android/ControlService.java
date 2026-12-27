@@ -5,8 +5,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
 import android.media.projection.MediaProjection;
@@ -14,15 +16,21 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "1.1.2";
+    static final String VERSION = "1.1.3";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
+    private static volatile long lastInternalVolSyncMs;
+
+    static void markInternalVolSync() {
+        lastInternalVolSyncMs = SystemClock.elapsedRealtime();
+    }
 
     static volatile ControlService instance;
     static volatile McpServer activeMcp;
@@ -40,6 +48,24 @@ public class ControlService extends Service {
     private final Runnable retryProj = () -> {
         if (prefs != null && prefs.isStreamWanted() && streamer != null && !streamer.isCapturing()) {
             ensureCaptureRunning();
+        }
+    };
+    private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || prefs == null) return;
+            int streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
+            if (streamType != AudioManager.STREAM_MUSIC) return;
+            if (ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) return;
+            if (SystemClock.elapsedRealtime() - lastInternalVolSyncMs < 400L) return;
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int pct = ControlPrefs.clamp(Math.round((cur * 100f) / max), 0, 100);
+            if (pct != prefs.getSpeakerVolume()) {
+                prefs.setSpeakerVolume(pct);
+            }
         }
     };
 
@@ -124,6 +150,12 @@ public class ControlService extends Service {
         mcp.start();
         activeMcp = mcp;
 
+        try {
+            registerReceiver(volumeReceiver, new IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
+        } catch (Throwable t) {
+            Log.w(TAG, "register volumeReceiver failed", t);
+        }
+
         handler.postDelayed(this::applyAudioMode, 400L);
     }
 
@@ -157,6 +189,7 @@ public class ControlService extends Service {
         if (am == null) return;
         int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         int target = Math.round((ControlPrefs.clamp(pct, 0, 100) / 100f) * max);
+        markInternalVolSync();
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
     }
 
@@ -186,6 +219,7 @@ public class ControlService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        try { unregisterReceiver(volumeReceiver); } catch (Throwable ignored) {}
         if (streamer != null) {
             streamer.setOnProjectionRevoked(null);
             streamer.stop();

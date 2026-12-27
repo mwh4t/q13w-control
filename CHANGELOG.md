@@ -1,5 +1,11 @@
 # история изменений
 
+## v1.1.3 - 2026-12-27
+
+- `AppLauncher`: для `bluetooth` добавлен фолбэк на `com.zvt.settings/.navigator.MainActivity` (штатная боковая панель «Network & Bluetooth» на touyinger q13w) и `android.settings.SETTINGS`
+- `TvAudioHal`: тест синхронизации `playSyncTest()` переведён с `MODE_STATIC` (~561 кб, падал с `AudioTrack not initialized` на hisilicon) на `MODE_STREAM` чанками по 4096 сэмплов
+- `ControlService` и `MainActivity`: добавлена подписка на `VOLUME_CHANGED_ACTION`, чтобы громкость с физического пульта синхронизировалась с `speaker_volume` и не откатывалась при переключении режимов
+
 ## v1.1.2 - 2026-12-27
 
 - `ControlService`: синхронизация `AudioManager.STREAM_MUSIC` с `speaker_volume` в режимах `both` и `projector` при применении режима

@@ -407,6 +407,7 @@ public class MainActivity extends Activity {
             if (am != null) {
                 int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 int target = Math.round((next / 100f) * max);
+                ControlService.markInternalVolSync();
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
             }
             hal.setSpeakerVolume(next);

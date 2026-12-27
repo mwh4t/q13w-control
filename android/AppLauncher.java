@@ -53,10 +53,18 @@ final class AppLauncher {
             case "bluetooth":
             case "bt":
             case "блютуз":
-            case "блютус":
-                i = new Intent("android.settings.BLUETOOTH_SETTINGS");
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                return startSafe(ctx, i) ? "Открыл настройки Bluetooth" : "Не удалось открыть Bluetooth";
+            case "блютус": {
+                Intent[] tries = new Intent[]{
+                    new Intent("android.settings.BLUETOOTH_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    new Intent().setComponent(new ComponentName("com.zvt.settings", "com.zvt.settings.navigator.MainActivity"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    new Intent("android.settings.SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                };
+                for (Intent cand : tries) {
+                    if (startSafe(ctx, cand)) return "Открыл настройки Bluetooth";
+                }
+                return "Не удалось открыть Bluetooth";
+            }
             case "light":
             case "свет":
             case "шум":
