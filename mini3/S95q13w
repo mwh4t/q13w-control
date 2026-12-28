@@ -1,20 +1,23 @@
 #!/bin/sh
-PIDFILE=/run/q13w-audio-rx.pid
-START=/data/opt/q13w-audio-rx/start.sh
-LOG=/data/opt/q13w-audio-rx/rx.log
+PIDFILE=/run/q13w-mini3.pid
+START=/data/opt/q13w-mini3/start.sh
+LOG=/data/opt/q13w-mini3/q13w-mini3.log
 
 case "${1:-}" in
   start)
     [ -x "$START" ] || exit 0
-    pidof q13w-audio-rx >/dev/null 2>&1 && exit 0
+    pidof q13w-mini3 >/dev/null 2>&1 && exit 0
+    if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 524288 ]; then
+      mv -f "$LOG" "$LOG.1"
+    fi
     rm -f "$PIDFILE"
     start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
       --startas /bin/sh -- -c "exec $START </dev/null >>$LOG 2>&1"
     ;;
   stop)
-    start-stop-daemon --stop --quiet --pidfile "$PIDFILE" 2>/dev/null || killall q13w-audio-rx 2>/dev/null || true
+    start-stop-daemon --stop --quiet --pidfile "$PIDFILE" 2>/dev/null || killall q13w-mini3 2>/dev/null || true
     i=0
-    while pidof q13w-audio-rx >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+    while pidof q13w-mini3 >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
       sleep 0.1 2>/dev/null || sleep 1
       i=$((i + 1))
     done

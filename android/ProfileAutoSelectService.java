@@ -36,6 +36,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
     private volatile String lastPkg = "";
     private volatile String lastClass = "";
     private volatile long lastActionMs;
+    private volatile long lastEventMs;
 
     private final List<Runnable> pendingChecks = new ArrayList<>();
 
@@ -123,8 +124,12 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     armInternal(null);
                 }
             }
-            if (!cls.isEmpty()) {
+            if (!cls.isEmpty() && (cls.startsWith("ru.kinopoisk.") || cls.endsWith("Activity"))) {
                 lastClass = cls;
+            }
+            if (PKG_KINOPOISK.equals(pkg) && isKinopoiskPickerClass(cls)
+                    && now > armedUntilMs && (lastEventMs == 0L || now - lastEventMs > 5000L)) {
+                armInternal(null);
             }
             if (PKG_KINOPOISK.equals(pkg) && handledThisArm && !replayedThisArm
                     && pendingChannelUri != null && now <= armedUntilMs) {
@@ -141,6 +146,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
                 && !handledThisArm && now <= armedUntilMs && isKinopoiskPickerClass(lastClass)) {
             tryKinopoiskSelect();
         }
+        lastEventMs = now;
     }
 
     private static boolean isKinopoiskPickerClass(String cls) {

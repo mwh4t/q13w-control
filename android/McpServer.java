@@ -277,21 +277,30 @@ final class McpServer {
             "Настроить вывод звука проектора: mode (both — оба, alice — только Алиса, projector — только проектор), задержка динамиков Q13W (0-250 мс), громкость проектора (0-100), громкость Алисы (0-100), auto_profile (вкл/выкл автовыбор профиля) и default_profile (имя профиля по умолчанию для Кинопоиска). Поддерживает также enabled=true/false.",
             new JSONObject()
                 .put("mode", new JSONObject().put("type", "string")
-                    .put("enum", new JSONArray().put("both").put("alice").put("projector")))
-                .put("enabled", new JSONObject().put("type", "boolean"))
-                .put("delay_ms", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 250))
-                .put("speaker_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100))
-                .put("alice_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100))
-                .put("auto_profile", new JSONObject().put("type", "boolean"))
-                .put("default_profile", new JSONObject().put("type", "string")),
+                    .put("enum", new JSONArray().put("both").put("alice").put("projector"))
+                    .put("description", "Режим вывода звука: both (проектор + Алиса), alice (только Алиса), projector (только проектор)."))
+                .put("enabled", new JSONObject().put("type", "boolean")
+                    .put("description", "Включить (true = both) или выключить (false = projector) двойной звук."))
+                .put("delay_ms", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 250)
+                    .put("description", "Задержка динамиков проектора I2S0 в миллисекундах (0-250)."))
+                .put("speaker_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
+                    .put("description", "Громкость встроенных динамиков проектора (0-100)."))
+                .put("alice_volume", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
+                    .put("description", "Громкость потока на Яндекс Станцию Мини 3 (0-100)."))
+                .put("auto_profile", new JSONObject().put("type", "boolean")
+                    .put("description", "Включить или выключить автовыбор профиля в Кинопоиске."))
+                .put("default_profile", new JSONObject().put("type", "string")
+                    .put("description", "Имя профиля по умолчанию в Кинопоиске.")),
             new JSONArray()));
 
         tools.put(toolDef("set_volume",
             "Управление общей громкостью медиапотока на проекторе Q13W.",
             new JSONObject()
                 .put("action", new JSONObject().put("type", "string")
-                    .put("enum", new JSONArray().put("up").put("down").put("mute").put("unmute").put("set")))
-                .put("level", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)),
+                    .put("enum", new JSONArray().put("up").put("down").put("mute").put("unmute").put("set"))
+                    .put("description", "Действие с громкостью: up, down, mute, unmute или set."))
+                .put("level", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
+                    .put("description", "Целевой уровень громкости (0-100), используется при action=set.")),
             new JSONArray().put("action")));
 
         tools.put(toolDef("get_status",
@@ -444,6 +453,7 @@ final class McpServer {
                     isErr = true;
                 } else {
                     int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    ControlService.markInternalVolSync();
                     switch (action) {
                         case "up":
                             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
@@ -473,8 +483,10 @@ final class McpServer {
                             isErr = true;
                     }
                     if (!isErr) {
-                        int pct = ControlPrefs.clamp(Math.round((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / max), 0, 100);
-                        prefs.setSpeakerVolume(pct);
+                        if (!"mute".equals(action) && !am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                            int pct = ControlPrefs.clamp(Math.round((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / max), 0, 100);
+                            prefs.setSpeakerVolume(pct);
+                        }
                         if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
                             hal.setSpeakerDelayMs(prefs.getDelayMs());
                         }

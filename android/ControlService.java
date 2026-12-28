@@ -22,7 +22,7 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "1.2.0";
+    static final String VERSION = "2.0.0";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
@@ -62,9 +62,14 @@ public class ControlService extends Service {
             if (am == null) return;
             int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
             int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int pct = ControlPrefs.clamp(Math.round((cur * 100f) / max), 0, 100);
-            if (pct != prefs.getSpeakerVolume()) {
-                prefs.setSpeakerVolume(pct);
+            if (!am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                int pct = ControlPrefs.clamp(Math.round((cur * 100f) / max), 0, 100);
+                if (pct != prefs.getSpeakerVolume()) {
+                    prefs.setSpeakerVolume(pct);
+                }
+            }
+            if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
+                hal.setSpeakerDelayMs(prefs.getDelayMs());
             }
         }
     };
