@@ -22,7 +22,7 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "2.2.0";
+    static final String VERSION = "2.2.1";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
@@ -216,10 +216,17 @@ public class ControlService extends Service {
                     lastBrightModel = Integer.MIN_VALUE;
                 }
             } else if (prefs.isNlaCustomActive()) {
-                if (hal.restoreStockBacklightNla()) {
+                if (hal.setQuietLedPct(TvAudioHal.QUIET_MAX_PCT)) {
                     prefs.setNlaCustomActive(false);
                 } else {
                     lastBrightModel = Integer.MIN_VALUE;
+                }
+            } else {
+                int[] cur = hal.getBacklightNla();
+                if (cur != null && !TvAudioHal.isStockNla(cur) && !TvAudioHal.isQuietFullNla(cur)) {
+                    if (!hal.setQuietLedPct(TvAudioHal.QUIET_MAX_PCT)) {
+                        lastBrightModel = Integer.MIN_VALUE;
+                    }
                 }
             }
         } else {

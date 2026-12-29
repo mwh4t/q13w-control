@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -427,11 +428,13 @@ public class LightActivity extends Activity {
     }
 
     private void resetLight() {
-        hal.restoreStockBacklightNla();
-        prefs.resetLightPrefs();
-        if (!lastQuietMode) {
+        if (lastQuietMode) {
+            hal.setQuietLedPct(TvAudioHal.QUIET_MAX_PCT);
+        } else {
+            hal.restoreStockBacklightNla();
             hal.setDynamicBlEnabled(this, false);
         }
+        prefs.resetLightPrefs();
         hal.setPqBrightness(50);
         hal.setContrast(50);
         prefs.setLastCommand("light reset");
@@ -511,7 +514,7 @@ public class LightActivity extends Activity {
             vNla.setText(String.format(Locale.US, "тихий · %d%% (%d)", lastLedPct, ls.nlaPoints[1]));
             vNla.setTextColor(LIVE);
         } else {
-            vNla.setText("сток");
+            vNla.setText(ls.quietMode ? "сток (quiet)" : "сток");
             vNla.setTextColor(MUTED);
         }
         vDyn.setText(ls.quietMode ? "выкл (quiet)" : (ls.dynamicBl ? "вкл" : "выкл"));
@@ -534,6 +537,8 @@ public class LightActivity extends Activity {
     private TextView makeActionBtn(String label, Runnable onOk, int marginLeft) {
         TextView tv = makeText(label, 12, MUTED, false);
         tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setFocusable(true);
         tv.setFocusableInTouchMode(true);
         tv.setPadding(dp(10), 0, dp(10), 0);

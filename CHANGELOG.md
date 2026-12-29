@@ -1,5 +1,12 @@
 # история изменений
 
+## v2.2.1 - 2026-12-29
+
+- `TvAudioHal`, `ControlService`, `McpServer`, `LightActivity`: в режиме `quiet` (`bright_model=4`) вместо `[0, hw, hw, 192, 255]` используется плоская nla-кривая `[0, hw, hw, hw, hw]` — устранена кратковременная аппаратная вспышка `pwm 255/255` при вызове `SetNLAPoint2Drv` на каждом шаге яркости и сбросе в `quiet` (теперь сразу возвращаются `3`/`38`/`51`/`76`)
+- `TvAudioHal`: добавлена проверка `isQuietFullNla()` (при `quiet 30%` с `[0, 76, 76, 76, 76]` показывается `сток (quiet)` и `nla_custom: false`)
+- `LightActivity`: добавлены `setSingleLine(true)` и `ellipsize` на кнопках действий, подпись `сток (quiet)` в строке `кривая nla`
+- проверено вживую по adb: скриншоты `LightActivity` и `MainActivity`, полный обход d-pad, автовозврат стоковой nla `[0, 64, 128, 192, 255]` при выходе `quiet -> авто` и возврат `15%` при возврате `авто -> quiet` через `syncLightState()`, `6/6` `-route` и `3/3` живых `-query` в `quasar-bridge` (`mcp__q13w__set_light_19b9f1f7`, `54-57 мс`)
+
 ## v2.2.0 - 2026-12-29
 
 - `TvAudioHal`, `ControlPrefs`: добавлено управление подсветкой и картинкой через чистый java `HwBinder` к `IHwtvmw` (5-точечная nla-кривая подсветки `36869`/`36870`, `dispGetBl` `45068`, `pq brightness` `4098`/`4099`, `contrast` `4100`/`4101`, `dynamic_bl` `4136`/`4137` + broadcast, `hdr` `4169`/`4170`), чтение режима шума (`persist.zvt.kls.bright_model`), оборотов вентиляторов из `/proc/msp/pwm` и температур (`temp1`, `temp2`, `chip_temperature`)

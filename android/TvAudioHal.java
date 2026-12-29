@@ -328,6 +328,15 @@ final class TvAudioHal {
         return true;
     }
 
+    static boolean isQuietFullNla(int[] pts) {
+        if (pts == null || pts.length < 5) return false;
+        return pts[0] == 0
+            && pts[1] == QUIET_MAX_PWM
+            && pts[2] == QUIET_MAX_PWM
+            && pts[3] == QUIET_MAX_PWM
+            && pts[4] == QUIET_MAX_PWM;
+    }
+
     static int pwmToPct(int pwm) {
         if (pwm < 0) return -1;
         return ControlPrefs.clamp(Math.round((pwm * 100f) / 255f), 0, 100);
@@ -367,12 +376,12 @@ final class TvAudioHal {
 
     synchronized boolean setQuietLedPct(int pct) {
         int safePct = ControlPrefs.clamp(pct, 1, QUIET_MAX_PCT);
-        if (safePct >= QUIET_MAX_PCT) {
-            return restoreStockBacklightNla();
-        }
-        int targetHw = ControlPrefs.clamp(Math.round((safePct * (float) QUIET_MAX_PWM) / QUIET_MAX_PCT),
-            QUIET_MIN_PWM, QUIET_MAX_PWM);
-        return setBacklightNla(0, targetHw, targetHw, STOCK_BL_NLA[3], STOCK_BL_NLA[4]);
+        int targetHw = safePct >= QUIET_MAX_PCT
+            ? QUIET_MAX_PWM
+            : ControlPrefs.clamp(Math.round((safePct * (float) QUIET_MAX_PWM) / QUIET_MAX_PCT),
+                QUIET_MIN_PWM, QUIET_MAX_PWM);
+        // flat curve keeps SetNLAPoint2Drv(100) at targetHw with zero 255 flash
+        return setBacklightNla(0, targetHw, targetHw, targetHw, targetHw);
     }
 
     synchronized int getDisplayBacklightPwm() {
@@ -505,7 +514,9 @@ final class TvAudioHal {
         int[] nla = getBacklightNla();
         if (nla != null) {
             ls.nlaPoints = nla;
-            ls.nlaCustom = !isStockNla(nla);
+            ls.nlaCustom = ls.quietMode
+                ? (!isStockNla(nla) && !isQuietFullNla(nla))
+                : !isStockNla(nla);
         }
         ls.pqBrightness = getPqBrightness();
         ls.contrast = getContrast();

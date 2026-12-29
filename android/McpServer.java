@@ -565,12 +565,16 @@ final class McpServer {
 
                 String action = args.optString("action", "").trim().toLowerCase(Locale.ROOT);
                 if ("reset".equals(action)) {
-                    hal.restoreStockBacklightNla();
+                    if (quiet) {
+                        hal.setQuietLedPct(TvAudioHal.QUIET_MAX_PCT);
+                    } else {
+                        hal.restoreStockBacklightNla();
+                        hal.setDynamicBlEnabled(ctx, false);
+                    }
                     prefs.resetLightPrefs();
-                    if (!quiet) hal.setDynamicBlEnabled(ctx, false);
                     hal.setPqBrightness(50);
                     hal.setContrast(50);
-                    msg.append("Сбросил свет в сток (NLA заводская, PQ 50, контраст 50). ");
+                    msg.append("Сбросил свет в сток (PQ 50, контраст 50). ");
                     changedAny = true;
                 } else if (!action.isEmpty() || !args.isNull("brightness")) {
                     int target = curPct;
