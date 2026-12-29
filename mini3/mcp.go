@@ -140,7 +140,7 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 							"type": "string",
 							"enum": []string{
 								"youtube", "kinopoisk", "tv", "vlc", "airscreen",
-								"hdmi", "bluetooth", "light", "keystone", "home", "control",
+								"hdmi", "bluetooth", "light", "light_system", "keystone", "home", "control",
 							},
 							"description": "Приложение или экран проектора.",
 						},
@@ -217,6 +217,52 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 						},
 					},
 					"required": []string{"action"},
+				},
+			},
+			map[string]any{
+				"name":        "set_light",
+				"description": "Настроить яркость LED-лампы, яркость картинки (PQ), контраст, динамическую подсветку и HDR на проекторе Q13W. В тихом режиме (quiet) шум вентиляторов зафиксирован заводом, а яркость LED безопасно регулируется в пределах 1-30%.",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"brightness": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"maximum":     100,
+							"description": "Целевая яркость LED-лампы в % (1-30 в тихом режиме quiet, 1-100 в обычных режимах).",
+						},
+						"action": map[string]any{
+							"type":        "string",
+							"enum":        []string{"up", "down", "min", "max", "reset"},
+							"description": "Быстрое действие с яркостью LED: up, down, min (1%), max (30% в quiet / 100% в обычном), reset.",
+						},
+						"delta": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"maximum":     50,
+							"description": "Шаг изменения яркости LED для up/down (1-50, по умолчанию 5).",
+						},
+						"pq_brightness": map[string]any{
+							"type":        "integer",
+							"minimum":     0,
+							"maximum":     100,
+							"description": "Яркость картинки PQ (0-100, сток 50).",
+						},
+						"contrast": map[string]any{
+							"type":        "integer",
+							"minimum":     0,
+							"maximum":     100,
+							"description": "Контраст картинки PQ (0-100, сток 50).",
+						},
+						"dynamic_bl": map[string]any{
+							"type":        "boolean",
+							"description": "Динамическая подсветка (недоступна в тихом режиме quiet).",
+						},
+						"hdr": map[string]any{
+							"type":        "boolean",
+							"description": "Включить или выключить HDR.",
+						},
+					},
 				},
 			},
 		)
@@ -626,7 +672,7 @@ func (m *mcpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, toolResult(req.ID, string(b), false))
 		case "get_status":
 			writeJSON(w, http.StatusOK, toolResult(req.ID, m.combinedStatus(r.Context()), false))
-		case "open_tv_channel", "open_app", "set_dual_audio", "set_volume":
+		case "open_tv_channel", "open_app", "set_dual_audio", "set_volume", "set_light":
 			txt, isErr := m.proxyToolCall(r.Context(), call.Name, call.Arguments)
 			writeJSON(w, http.StatusOK, toolResult(req.ID, txt, isErr))
 		default:

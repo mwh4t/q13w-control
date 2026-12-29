@@ -269,7 +269,8 @@ final class McpServer {
                 .put("type", "string")
                 .put("enum", new JSONArray()
                     .put("youtube").put("kinopoisk").put("tv").put("vlc").put("airscreen")
-                    .put("hdmi").put("bluetooth").put("light").put("keystone").put("home").put("control"))
+                    .put("hdmi").put("bluetooth").put("light").put("light_system")
+                    .put("keystone").put("home").put("control"))
                 .put("description", "Приложение или экран")),
             new JSONArray().put("app")));
 
@@ -305,8 +306,28 @@ final class McpServer {
                     .put("description", "Шаг изменения громкости для up/down (1-100, по умолчанию 5).")),
             new JSONArray().put("action")));
 
+        tools.put(toolDef("set_light",
+            "Настроить яркость LED-лампы, яркость картинки (PQ), контраст, динамическую подсветку и HDR на проекторе Q13W. В тихом режиме (quiet) шум вентиляторов зафиксирован заводом, а яркость LED безопасно регулируется в пределах 1-30% (выше 30% автоматически ограничивается для термозащиты).",
+            new JSONObject()
+                .put("brightness", new JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 100)
+                    .put("description", "Целевая яркость LED-лампы в % (1-30 в тихом режиме quiet, 1-100 в обычных режимах)."))
+                .put("action", new JSONObject().put("type", "string")
+                    .put("enum", new JSONArray().put("up").put("down").put("min").put("max").put("reset"))
+                    .put("description", "Быстрое действие с яркостью LED: up, down, min (1%), max (30% в quiet / 100% в обычном), reset (сброс NLA, PQ=50, контраст=50)."))
+                .put("delta", new JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 50)
+                    .put("description", "Шаг изменения яркости LED для up/down (1-50, по умолчанию 5)."))
+                .put("pq_brightness", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
+                    .put("description", "Яркость картинки PQ (0-100, сток 50)."))
+                .put("contrast", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
+                    .put("description", "Контраст картинки PQ (0-100, сток 50)."))
+                .put("dynamic_bl", new JSONObject().put("type", "boolean")
+                    .put("description", "Динамическая подсветка (недоступна в тихом режиме quiet)."))
+                .put("hdr", new JSONObject().put("type", "boolean")
+                    .put("description", "Включить или выключить HDR.")),
+            new JSONArray()));
+
         tools.put(toolDef("get_status",
-            "Получить текущее состояние проектора Q13W: режим вывода, захват звука, поток на Алису, задержку I2S0, громкости и каналы.",
+            "Получить текущее состояние проектора Q13W: режим вывода, захват звука, поток на Алису, задержку I2S0, громкости, свет/шум/температуру и каналы.",
             new JSONObject(),
             new JSONArray()));
 
@@ -529,8 +550,126 @@ final class McpServer {
                 prefs.setLastCommand("vol " + action);
                 break;
             }
+            case "set_light": {
+                ControlService.syncLightNow(ctx);
+                TvAudioHal.LightStatus ls = hal.readLightStatus(ctx);
+                boolean quiet = ls.quietMode;
+                int maxPct = quiet ? TvAudioHal.QUIET_MAX_PCT : 100;
+                int curPct = ls.ledPct >= 1 ? ls.ledPct : (quiet ? prefs.getQuietLedPct() : prefs.getNormalLedPct());
+                int step = !args.isNull("delta")
+                    ? ControlPrefs.clamp(args.optInt("delta", 5), 1, 50)
+                    : 5;
+                StringBuilder msg = new StringBuilder();
+                boolean changedAny = false;
+                boolean clampedQuiet = false;
+
+                String action = args.optString("action", "").trim().toLowerCase(Locale.ROOT);
+                if ("reset".equals(action)) {
+                    hal.restoreStockBacklightNla();
+                    prefs.resetLightPrefs();
+                    if (!quiet) hal.setDynamicBlEnabled(ctx, false);
+                    hal.setPqBrightness(50);
+                    hal.setContrast(50);
+                    msg.append("Сбросил свет в сток (NLA заводская, PQ 50, контраст 50). ");
+                    changedAny = true;
+                } else if (!action.isEmpty() || !args.isNull("brightness")) {
+                    int target = curPct;
+                    if (!args.isNull("brightness")) {
+                        int req = args.optInt("brightness", curPct);
+                        if (quiet && req > TvAudioHal.QUIET_MAX_PCT) {
+                            clampedQuiet = true;
+                        }
+                        target = ControlPrefs.clamp(req, 1, maxPct);
+                    } else if ("min".equals(action)) {
+                        target = 1;
+                    } else if ("max".equals(action)) {
+                        target = maxPct;
+                    } else if ("up".equals(action)) {
+                        if (quiet && curPct + step > TvAudioHal.QUIET_MAX_PCT) {
+                            clampedQuiet = true;
+                        }
+                        target = ControlPrefs.clamp(curPct + step, 1, maxPct);
+                    } else if ("down".equals(action)) {
+                        target = ControlPrefs.clamp(curPct - step, 1, maxPct);
+                    } else {
+                        text = "Неизвестное действие set_light: " + action;
+                        isErr = true;
+                        prefs.setLastCommand("light? " + action);
+                        break;
+                    }
+                    boolean ok;
+                    if (quiet) {
+                        ok = hal.setQuietLedPct(target);
+                        if (ok) {
+                            prefs.setQuietLedPct(target);
+                            prefs.setNlaCustomActive(target < TvAudioHal.QUIET_MAX_PCT);
+                        }
+                    } else {
+                        ok = hal.setNormalLedPct(ctx, target);
+                        if (ok) {
+                            prefs.setNormalLedPct(target);
+                            prefs.setNlaCustomActive(false);
+                        }
+                    }
+                    if (!ok) {
+                        text = "Не удалось изменить яркость LED.";
+                        isErr = true;
+                        prefs.setLastCommand("light err");
+                        break;
+                    }
+                    changedAny = true;
+                    msg.append("Яркость LED: ").append(target).append("%");
+                    if (clampedQuiet) {
+                        msg.append(" (ограничено потолком 30% для термозащиты в тихом режиме)");
+                    }
+                    msg.append(". ");
+                }
+
+                if (!args.isNull("pq_brightness")) {
+                    int v = ControlPrefs.clamp(args.optInt("pq_brightness", 50), 0, 100);
+                    hal.setPqBrightness(v);
+                    msg.append("PQ яркость: ").append(v).append(". ");
+                    changedAny = true;
+                }
+                if (!args.isNull("contrast")) {
+                    int v = ControlPrefs.clamp(args.optInt("contrast", 50), 0, 100);
+                    hal.setContrast(v);
+                    msg.append("Контраст: ").append(v).append(". ");
+                    changedAny = true;
+                }
+                if (!args.isNull("dynamic_bl")) {
+                    boolean want = args.optBoolean("dynamic_bl");
+                    if (want && quiet) {
+                        msg.append("Динамическая подсветка недоступна в тихом режиме. ");
+                        if (!changedAny) isErr = true;
+                    } else {
+                        hal.setDynamicBlEnabled(ctx, want);
+                        msg.append("Динамическая подсветка: ").append(want ? "вкл" : "выкл").append(". ");
+                    }
+                    changedAny = true;
+                }
+                if (!args.isNull("hdr")) {
+                    boolean want = args.optBoolean("hdr");
+                    hal.setHdrEnabled(want);
+                    msg.append("HDR: ").append(want ? "вкл" : "выкл").append(". ");
+                    changedAny = true;
+                }
+
+                if (!changedAny) {
+                    text = "Не указаны параметры для set_light.";
+                    isErr = true;
+                    break;
+                }
+                TvAudioHal.LightStatus after = hal.readLightStatus(ctx);
+                msg.append(String.format(Locale.US, "Режим: %s, PWM: %d/255, вентиляторы: %d/%d.",
+                    after.noiseModeName, after.ledPwm, after.fan1Pwm, after.fan2Pwm));
+                text = msg.toString().trim();
+                prefs.setLastCommand("light " + (after.ledPct >= 0 ? after.ledPct + "%" : after.noiseModeName));
+                break;
+            }
             case "get_status": {
                 TvAudioHal.Status st = hal.readStatus(ctx);
+                TvAudioHal.LightStatus ls = hal.readLightStatus(ctx);
                 AudioStreamer as = ControlService.getStreamer(ctx);
                 JSONObject j = new JSONObject();
                 j.put("audio_mode", prefs.getAudioMode());
@@ -556,6 +695,27 @@ final class McpServer {
                 j.put("accessibility_active", ProfileAutoSelectService.isActive());
                 j.put("default_profile", prefs.getDefaultProfile());
                 j.put("last_command", prefs.getLastCommand());
+                JSONArray nlaArr = new JSONArray();
+                for (int v : ls.nlaPoints) nlaArr.put(v);
+                JSONObject light = new JSONObject();
+                light.put("noise_mode", ls.noiseModeName);
+                light.put("bright_model", ls.brightModel);
+                light.put("quiet_mode", ls.quietMode);
+                light.put("high_altitude", ls.highAltitude);
+                light.put("led_pwm", ls.ledPwm);
+                light.put("led_pct", ls.ledPct);
+                light.put("nla_custom", ls.nlaCustom);
+                light.put("nla_points", nlaArr);
+                light.put("fan1_pwm", ls.fan1Pwm);
+                light.put("fan2_pwm", ls.fan2Pwm);
+                light.put("temp1", ls.temp1);
+                light.put("temp2", ls.temp2);
+                light.put("chip_temp", ls.chipTemp);
+                light.put("pq_brightness", ls.pqBrightness);
+                light.put("contrast", ls.contrast);
+                light.put("dynamic_bl", ls.dynamicBl);
+                light.put("hdr", ls.hdrEnabled);
+                j.put("light", light);
                 text = j.toString();
                 prefs.setLastCommand("status");
                 break;

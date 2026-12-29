@@ -1,5 +1,13 @@
 # история изменений
 
+## v2.2.0 - 2026-12-29
+
+- `TvAudioHal`, `ControlPrefs`: добавлено управление подсветкой и картинкой через чистый java `HwBinder` к `IHwtvmw` (5-точечная nla-кривая подсветки `36869`/`36870`, `dispGetBl` `45068`, `pq brightness` `4098`/`4099`, `contrast` `4100`/`4101`, `dynamic_bl` `4136`/`4137` + broadcast, `hdr` `4169`/`4170`), чтение режима шума (`persist.zvt.kls.bright_model`), оборотов вентиляторов из `/proc/msp/pwm` и температур (`temp1`, `temp2`, `chip_temperature`)
+- `ControlService`: фоновая автостраховка `syncLightState()` (раз в `3 с`): при выходе из тихого режима `quiet` (`bright_model != 4`) гарантированно восстанавливает заводскую кривую nla `[0, 64, 128, 192, 255]`, а при возврате в `quiet` применяет сохранённую тихую яркость `1-30%`
+- `LightActivity`, `MainActivity`, `AppLauncher`: встроенный экран «свет и шум» в стиле основной панели (ползунки яркости led, `pq`, контраста, кнопки `динам. свет`, `hdr`, `режим шума` -> системный `BrightActivity`, `сброс` и телеметрия справа); на главном экране добавлена строка `свет`; `open_app("light")` открывает встроенный экран, а `light_system` оставляет переход в системное меню смены профиля вентиляторов
+- `McpServer`, `mini3/`: добавлен 8-й инструмент `set_light` (`brightness`, `action=up/down/min/max/reset`, `delta`, `pq_brightness`, `contrast`, `dynamic_bl`, `hdr`) с жёстким термопредохранителем `1-30%` (`<= 76/255`) и блокировкой `dynamic_bl` в режиме `quiet`, а также объект `light` в `get_status`
+- `mini3/main_test.go`: добавлена проверка `set_light` в `TestMCPFacade`
+
 ## v2.1.0 - 2026-12-29
 
 - `ControlPrefs`, `ControlService`, `AudioStreamer`: связанная пропорциональная регулировка громкости с пульта в режиме `both` по якорю `(ref_speaker_volume, ref_alice_volume)` с обнулением и остановкой потока на `0`/`mute`; в режиме `alice` кнопки `Vol+`/`Vol-` напрямую управляют `alice_volume` при `soft_mute: on` на `i2s0`; `FLAG_START` дублируется на первых 3 пакетах нового стрима

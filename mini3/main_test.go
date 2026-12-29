@@ -181,15 +181,21 @@ func TestMCPFacade(t *testing.T) {
 		t.Fatalf("initialize failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// tools/list returns all 7 tools instantaneously
+	// tools/list returns all 8 tools instantaneously
 	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tools/list failed: %d", rec.Code)
 	}
-	for _, tool := range []string{"open_tv_channel", "open_app", "set_dual_audio", "set_volume", "press_remote", "power_off", "get_status"} {
+	for _, tool := range []string{"open_tv_channel", "open_app", "set_dual_audio", "set_volume", "set_light", "press_remote", "power_off", "get_status"} {
 		if !strings.Contains(rec.Body.String(), `"`+tool+`"`) {
 			t.Fatalf("missing tool %q in tools/list", tool)
 		}
+	}
+
+	// set_light proxies to projector mcp
+	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_light","arguments":{"brightness":10}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ok from projector") {
+		t.Fatalf("set_light proxy failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// power_off when projector is online sends power then ok

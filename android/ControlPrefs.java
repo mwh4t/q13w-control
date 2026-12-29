@@ -192,6 +192,37 @@ final class ControlPrefs {
         sp.edit().putString("last_cmd", ts + " · " + summary).apply();
     }
 
+    int getQuietLedPct() {
+        return clamp(sp.getInt("quiet_led_pct", TvAudioHal.QUIET_MAX_PCT), 1, TvAudioHal.QUIET_MAX_PCT);
+    }
+
+    void setQuietLedPct(int pct) {
+        sp.edit().putInt("quiet_led_pct", clamp(pct, 1, TvAudioHal.QUIET_MAX_PCT)).apply();
+    }
+
+    boolean isNlaCustomActive() {
+        return sp.getBoolean("nla_custom_active", false);
+    }
+
+    void setNlaCustomActive(boolean active) {
+        sp.edit().putBoolean("nla_custom_active", active).apply();
+    }
+
+    int getNormalLedPct() {
+        return clamp(sp.getInt("normal_led_pct", 60), 1, 100);
+    }
+
+    void setNormalLedPct(int pct) {
+        sp.edit().putInt("normal_led_pct", clamp(pct, 1, 100)).apply();
+    }
+
+    void resetLightPrefs() {
+        sp.edit()
+            .putInt("quiet_led_pct", TvAudioHal.QUIET_MAX_PCT)
+            .putBoolean("nla_custom_active", false)
+            .apply();
+    }
+
     void resetDefaults() {
         sp.edit()
             .putString("audio_mode", MODE_BOTH)

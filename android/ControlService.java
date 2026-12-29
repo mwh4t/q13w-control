@@ -22,10 +22,11 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "2.1.0";
+    static final String VERSION = "2.2.0";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
+    private static final long LIGHT_SYNC_INTERVAL_MS = 3000L;
     private static volatile long lastInternalVolSyncMs;
 
     static void markInternalVolSync() {
@@ -44,7 +45,15 @@ public class ControlService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean requestingProjection;
     private int projRetries;
+    private int lastBrightModel = Integer.MIN_VALUE;
     private final Runnable clearReqProj = () -> requestingProjection = false;
+    private final Runnable lightSyncTick = new Runnable() {
+        @Override
+        public void run() {
+            syncLightState();
+            handler.postDelayed(this, LIGHT_SYNC_INTERVAL_MS);
+        }
+    };
     private final Runnable retryProj = () -> {
         if (prefs != null && prefs.isStreamWanted() && streamer != null && !streamer.isCapturing()) {
             ensureCaptureRunning();
@@ -178,6 +187,58 @@ public class ControlService extends Service {
         }
 
         handler.postDelayed(this::applyAudioMode, 400L);
+        handler.postDelayed(lightSyncTick, 800L);
+    }
+
+    static void syncLightNow(Context ctx) {
+        ControlService svc = instance;
+        if (svc != null) {
+            svc.lastBrightModel = Integer.MIN_VALUE;
+            svc.syncLightState();
+        }
+    }
+
+    void syncLightState() {
+        if (prefs == null || hal == null || !hal.isAvailable()) return;
+        int model = TvAudioHal.getBrightModel(this);
+        if (model == lastBrightModel) return;
+        int prev = lastBrightModel;
+        lastBrightModel = model;
+
+        if (model == TvAudioHal.BRIGHT_MODEL_QUIET) {
+            int want = prefs.getQuietLedPct();
+            if (want < TvAudioHal.QUIET_MAX_PCT) {
+                boolean ok = hal.setQuietLedPct(want);
+                if (ok) {
+                    prefs.setNlaCustomActive(true);
+                    Log.i(TAG, "restored quiet LED pct=" + want);
+                } else {
+                    lastBrightModel = Integer.MIN_VALUE;
+                }
+            } else if (prefs.isNlaCustomActive()) {
+                if (hal.restoreStockBacklightNla()) {
+                    prefs.setNlaCustomActive(false);
+                } else {
+                    lastBrightModel = Integer.MIN_VALUE;
+                }
+            }
+        } else {
+            boolean needRestore = prefs.isNlaCustomActive();
+            if (!needRestore) {
+                int[] cur = hal.getBacklightNla();
+                if (cur != null && !TvAudioHal.isStockNla(cur)) {
+                    needRestore = true;
+                }
+            }
+            if (needRestore) {
+                if (hal.restoreStockBacklightNla()) {
+                    prefs.setNlaCustomActive(false);
+                    Log.i(TAG, "restored stock backlight NLA for model=" + model);
+                } else {
+                    lastBrightModel = Integer.MIN_VALUE;
+                }
+            }
+        }
     }
 
     void applyAudioMode() {

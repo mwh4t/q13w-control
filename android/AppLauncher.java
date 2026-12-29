@@ -83,10 +83,16 @@ final class AppLauncher {
             case "яркость":
             case "вентилятор":
             case "вентиляторы":
+                i = new Intent(ctx, LightActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                return startSafe(ctx, i) ? "Открыл меню света и шума" : "Не удалось открыть меню света";
+            case "light_system":
+            case "режим шума":
+            case "системный свет":
                 i = new Intent("android.settings.BRIGHT_SETTINGS");
                 i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.activity.BrightActivity"));
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                return startSafe(ctx, i) ? "Открыл меню света и шума" : "Не удалось открыть меню света";
+                return startSafe(ctx, i) ? "Открыл системное меню света и шума" : "Не удалось открыть системное меню света";
             case "keystone":
             case "трапеция":
                 i = new Intent("android.settings.KEYSTONE_SETTINGS");

@@ -52,7 +52,7 @@ java -Djava.awt.headless=true -cp "$work/art" local.q13w.control.Tile "$work/res
 javac -encoding UTF-8 --release 11 -cp "$PLATFORM" -d "$work/classes" \
     "$work/gen/local/q13w/control/R.java" \
     AppLauncher.java AudioStreamer.java BootReceiver.java Channels.java ControlPrefs.java \
-    ControlService.java MainActivity.java McpServer.java ProfileAutoSelectService.java \
+    ControlService.java LightActivity.java MainActivity.java McpServer.java ProfileAutoSelectService.java \
     ProjectionActivity.java TvAudioHal.java
 
 java -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 29 --lib "$PLATFORM" \

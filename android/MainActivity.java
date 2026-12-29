@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private TextView modeBothBtn, modeAliceBtn, modeProjBtn;
     private SliderRow delayRow, spkVolRow, aliceVolRow;
     private TextView testBtn;
-    private TextView vMode, vCapture, vStream, vI2s, vTarget, vMcp, vCmd;
+    private TextView vMode, vCapture, vStream, vI2s, vLight, vTarget, vMcp, vCmd;
     private volatile boolean testing;
 
     private interface StepListener {
@@ -261,7 +261,7 @@ public class MainActivity extends Activity {
         actions.setLayoutParams(actLp);
 
         testBtn = makeActionBtn("тест", this::runSyncTest, 0);
-        TextView lightBtn = makeActionBtn("свет и шум", () -> AppLauncher.openApp(this, "light"), dp(8));
+        TextView lightBtn = makeActionBtn("свет и шум", () -> startActivity(new Intent(this, LightActivity.class)), dp(8));
         TextView btBtn = makeActionBtn("bluetooth", () -> AppLauncher.openApp(this, "bluetooth"), dp(8));
         TextView resetBtn = makeActionBtn("сброс", this::resetDefaults, dp(8));
         actions.addView(testBtn);
@@ -351,6 +351,7 @@ public class MainActivity extends Activity {
         vCapture = addStatRow(right, "захват");
         vStream = addStatRow(right, "поток");
         vI2s = addStatRow(right, "i2s0");
+        vLight = addStatRow(right, "свет");
         vTarget = addStatRow(right, "алиса");
         vMcp = addStatRow(right, "mcp");
         vCmd = addStatRow(right, "команда");
@@ -501,6 +502,15 @@ public class MainActivity extends Activity {
         vStream.setTextColor(stream ? LIVE : MUTED);
         vI2s.setText(String.format(Locale.US, "%s · %d мс · %s дб",
             st.i2sMuted ? "mute" : "вкл", st.i2sDelayMs, st.i2sPreciDb));
+        int bm = TvAudioHal.getBrightModel(this);
+        int lp = hal.getDisplayBacklightPwm();
+        String bName = bm == TvAudioHal.BRIGHT_MODEL_QUIET ? "тихий" : TvAudioHal.noiseModeLabel(bm);
+        int lPct = (bm == TvAudioHal.BRIGHT_MODEL_QUIET && lp >= 0)
+            ? ControlPrefs.clamp(Math.round((lp * (float) TvAudioHal.QUIET_MAX_PCT) / TvAudioHal.QUIET_MAX_PWM), 1, TvAudioHal.QUIET_MAX_PCT)
+            : TvAudioHal.pwmToPct(lp);
+        vLight.setText(lp >= 0
+            ? String.format(Locale.US, "%s · %d%% (%d)", bName, lPct, lp)
+            : bName);
         vTarget.setText(prefs.getRxHost() + ":" + prefs.getRxPort());
         vMcp.setText(":" + prefs.getPort() + (mcpUp ? " · " + Channels.ALL.size() + " кан." : " · off"));
         vCmd.setText(prefs.getLastCommand());
