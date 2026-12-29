@@ -54,14 +54,14 @@ func TestKeymapCoverage(t *testing.T) {
 		}
 	}
 	aliases := map[string]string{
-		"вправо":      "right",
-		"выбор":       "ok",
-		"шестеренку":  "settings",
-		"настройка":   "settings",
-		"фокус плюс":  "focus_plus",
-		"фокус-":      "focus_minus",
-		"блютус":      "bluetooth",
-		"без звука":   "mute",
+		"вправо":           "right",
+		"выбор":            "ok",
+		"шестеренку":       "settings",
+		"настройка":        "settings",
+		"фокус плюс":       "focus_plus",
+		"фокус-":           "focus_minus",
+		"блютус":           "bluetooth",
+		"без звука":        "mute",
 		"перемотка вперёд": "fast_forward",
 	}
 	for raw, want := range aliases {
@@ -126,6 +126,11 @@ func TestAudioHeaderSeqAndScale(t *testing.T) {
 
 func TestMCPFacade(t *testing.T) {
 	mockProj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer secret" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -153,7 +158,7 @@ func TestMCPFacade(t *testing.T) {
 
 	rem := &fakeRemote{connected: true}
 	aud := newAudioReceiver(audioConfig{Enabled: false})
-	srv := newMCPServer("secret", mockProj.URL, 500*time.Millisecond, rem, aud)
+	srv := newMCPServer("secret", mockProj.URL+"/mcp", 500*time.Millisecond, rem, aud)
 
 	call := func(auth, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
@@ -176,16 +181,24 @@ func TestMCPFacade(t *testing.T) {
 		t.Fatalf("initialize failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// tools/list returns all 6 tools instantaneously
+	// tools/list returns all 7 tools instantaneously
 	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tools/list failed: %d", rec.Code)
 	}
-	for _, tool := range []string{"open_tv_channel", "open_app", "set_dual_audio", "set_volume", "press_remote", "get_status"} {
+	for _, tool := range []string{"open_tv_channel", "open_app", "set_dual_audio", "set_volume", "press_remote", "power_off", "get_status"} {
 		if !strings.Contains(rec.Body.String(), `"`+tool+`"`) {
 			t.Fatalf("missing tool %q in tools/list", tool)
 		}
 	}
+
+	// power_off when projector is online sends power then ok
+	rem.keys = nil
+	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"power_off","arguments":{}}}`)
+	if !strings.Contains(rec.Body.String(), "Выключаю проектор.") || strings.Join(rem.keys, ",") != "power,ok" {
+		t.Fatalf("power_off online failed: %s keys=%v", rec.Body.String(), rem.keys)
+	}
+	rem.keys = nil
 
 	// combined get_status online
 	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_status","arguments":{}}}`)
@@ -214,5 +227,18 @@ func TestMCPFacade(t *testing.T) {
 	srvOff.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), `\"projector_online\":false`) || !strings.Contains(rec.Body.String(), `"isError":false`) {
 		t.Fatalf("offline get_status should succeed with projector_online=false: %s", rec.Body.String())
+	}
+
+	// offline power_off must not press any button
+	rem.keys = nil
+	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"power_off","arguments":{}}}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	srvOff.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "Проектор уже выключен.") || len(rem.keys) != 0 {
+		t.Fatalf("offline power_off failed: %s keys=%v", rec.Body.String(), rem.keys)
+	}
+	if !strings.Contains(rec.Body.String(), `"isError":false`) {
+		t.Fatalf("offline power_off should return isError=false: %s", rec.Body.String())
 	}
 }

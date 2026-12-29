@@ -81,8 +81,14 @@ final class Channels {
     static Channel resolve(String query) {
         String q = normalize(query);
         if (q.isEmpty()) return null;
-        // exact channel number ("19", "канал 19", "19 канал")
-        String numStr = q.replaceAll("^канал\\s+|\\s+канал$", "").trim();
+        // exact channel number or russian ordinal/cardinal word ("19", "канал 19", "второй канал")
+        String numStr = q.replaceAll("^телеканал\\s+|^канал\\s+|\\s+телеканал$|\\s+канал$", "").trim();
+        int wordNum = parseNumberWord(numStr);
+        if (wordNum >= 1 && wordNum <= 20) {
+            for (Channel c : ALL) {
+                if (c.number == wordNum) return c;
+            }
+        }
         if (numStr.matches("\\d{1,2}")) {
             int n = Integer.parseInt(numStr);
             for (Channel c : ALL) {
@@ -108,6 +114,32 @@ final class Channels {
             }
         }
         return null;
+    }
+
+    private static int parseNumberWord(String s) {
+        switch (s) {
+            case "первый": case "один": case "раз": return 1;
+            case "второй": case "два": return 2;
+            case "третий": case "три": return 3;
+            case "четвертый": case "четыре": return 4;
+            case "пятый": case "пять": return 5;
+            case "шестой": case "шесть": return 6;
+            case "седьмой": case "семь": return 7;
+            case "восьмой": case "восемь": return 8;
+            case "девятый": case "девять": return 9;
+            case "десятый": case "десять": return 10;
+            case "одиннадцатый": case "одиннадцать": return 11;
+            case "двенадцатый": case "двенадцать": return 12;
+            case "тринадцатый": case "тринадцать": return 13;
+            case "четырнадцатый": case "четырнадцать": return 14;
+            case "пятнадцатый": case "пятнадцать": return 15;
+            case "шестнадцатый": case "шестнадцать": return 16;
+            case "семнадцатый": case "семнадцать": return 17;
+            case "восемнадцатый": case "восемнадцать": return 18;
+            case "девятнадцатый": case "девятнадцать": return 19;
+            case "двадцатый": case "двадцать": return 20;
+            default: return -1;
+        }
     }
 
     static String listNames() {

@@ -1,7 +1,9 @@
 package local.q13w.control;
 
+import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.projection.MediaProjection;
@@ -31,6 +33,7 @@ final class AudioStreamer {
     private static final int FLAG_STOP = 1;
     private static final int FLAG_START = 2;
 
+    private final AudioManager am;
     private final ControlPrefs prefs;
     private volatile MediaProjection projection;
     private volatile MediaProjection.Callback projCallback;
@@ -44,7 +47,8 @@ final class AudioStreamer {
     private final AtomicInteger lastPeak = new AtomicInteger(0);
     private volatile String lastError = "";
 
-    AudioStreamer(ControlPrefs prefs) {
+    AudioStreamer(Context ctx, ControlPrefs prefs) {
+        this.am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
         this.prefs = prefs;
     }
 
@@ -229,6 +233,7 @@ final class AudioStreamer {
             long lastSoundMs = 0L;
             boolean hasSound = false;
             int negReads = 0;
+            int startBurstLeft = 0;
             long lastNetLogMs = 0L;
 
             record.startRecording();
@@ -268,18 +273,29 @@ final class AudioStreamer {
                     lastSoundMs = now;
                     hasSound = true;
                 }
-                boolean active = hasSound && (now - lastSoundMs) <= SILENCE_HOLD_MS;
+                int gain = prefs.getAliceVolume();
+                if (am != null) {
+                    if (am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                        gain = 0;
+                    } else if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())
+                            && am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                        gain = 0;
+                    }
+                }
+                boolean active = gain > 0 && hasSound && (now - lastSoundMs) <= SILENCE_HOLD_MS;
 
                 String h = prefs.getRxHost();
                 port = prefs.getRxPort();
                 if (active) {
-                    int flags = wasActive ? 0 : FLAG_START;
+                    if (!wasActive) startBurstLeft = 3;
+                    int flags = startBurstLeft > 0 ? FLAG_START : 0;
+                    if (startBurstLeft > 0) startBurstLeft--;
                     try {
                         if (dst == null || !h.equals(cachedHost)) {
                             dst = InetAddress.getByName(h);
                             cachedHost = h;
                         }
-                        writeHeader(pkt, tag, nextSeq(), prefs.getAliceVolume(), flags);
+                        writeHeader(pkt, tag, nextSeq(), gain, flags);
                         outDp.setData(pkt, 0, HEADER_SIZE + read);
                         outDp.setAddress(dst);
                         outDp.setPort(port);
@@ -299,6 +315,7 @@ final class AudioStreamer {
                     }
                 } else if (wasActive) {
                     wasActive = false;
+                    startBurstLeft = 0;
                     streaming.set(false);
                     if (dst != null) {
                         try {

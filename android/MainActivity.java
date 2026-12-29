@@ -390,11 +390,12 @@ public class MainActivity extends Activity {
     }
 
     private void stepDelay(int delta) {
+        if (!ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
+            return;
+        }
         int next = ControlPrefs.clamp(prefs.getDelayMs() + delta, 0, ControlPrefs.MAX_DELAY_MS);
         prefs.setDelayMs(next);
-        if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
-            hal.setSpeakerDelayMs(next);
-        }
+        hal.setSpeakerDelayMs(next);
         updateControls();
         refreshTelemetry();
     }
@@ -402,6 +403,7 @@ public class MainActivity extends Activity {
     private void stepSpkVol(int delta) {
         int next = ControlPrefs.clamp(prefs.getSpeakerVolume() + delta, 0, 100);
         prefs.setSpeakerVolume(next);
+        prefs.saveVolumeAnchor(next, prefs.getAliceVolume());
         if (!ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) {
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
             if (am != null) {
@@ -413,6 +415,8 @@ public class MainActivity extends Activity {
             hal.setSpeakerVolume(next);
             if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
                 hal.setSpeakerDelayMs(prefs.getDelayMs());
+            } else {
+                hal.setSpeakerDelayMs(0);
             }
         }
         updateControls();
@@ -422,6 +426,17 @@ public class MainActivity extends Activity {
     private void stepAliceVol(int delta) {
         int next = ControlPrefs.clamp(prefs.getAliceVolume() + delta, 0, 100);
         prefs.setAliceVolume(next);
+        prefs.saveVolumeAnchor(prefs.getSpeakerVolume(), next);
+        if (ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int target = Math.round((next / 100f) * max);
+                ControlService.markInternalVolSync();
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            }
+            hal.setSpeakerMuted(true);
+        }
         updateControls();
         refreshTelemetry();
     }
@@ -453,7 +468,11 @@ public class MainActivity extends Activity {
         styleSeg(modeAliceBtn, ControlPrefs.MODE_ALICE.equals(mode), modeAliceBtn.isFocused());
         styleSeg(modeProjBtn, ControlPrefs.MODE_PROJECTOR.equals(mode), modeProjBtn.isFocused());
 
-        delayRow.setValue(prefs.getDelayMs(), prefs.getDelayMs() + " мс");
+        if (ControlPrefs.MODE_BOTH.equals(mode)) {
+            delayRow.setValue(prefs.getDelayMs(), prefs.getDelayMs() + " мс");
+        } else {
+            delayRow.setValue(0, "0 мс · авто");
+        }
         spkVolRow.setValue(prefs.getSpeakerVolume(), prefs.getSpeakerVolume() + " / 100");
         aliceVolRow.setValue(prefs.getAliceVolume(), prefs.getAliceVolume() + " / 100");
     }

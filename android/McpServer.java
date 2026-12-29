@@ -257,10 +257,10 @@ final class McpServer {
         JSONArray tools = new JSONArray();
 
         tools.put(toolDef("open_tv_channel",
-            "Открыть один из 20 российских федеральных телеканалов на проекторе Q13W через Кинопоиск ТВ (либо эфир).",
+            "Открыть один из 20 российских федеральных телеканалов на проекторе Q13W через Кинопоиск ТВ (либо эфир). Поддерживает названия, цифры 1-20 и словесные номера (первый канал, второй канал ... двадцатый канал).",
             new JSONObject().put("channel", new JSONObject()
                 .put("type", "string")
-                .put("description", "Название канала или алиас, например ТНТ, Первый канал, СТС, эфир")),
+                .put("description", "Название канала, номер 1-20 или словесный номер, например ТНТ, 2, второй канал, СТС, эфир")),
             new JSONArray().put("channel")));
 
         tools.put(toolDef("open_app",
@@ -300,7 +300,9 @@ final class McpServer {
                     .put("enum", new JSONArray().put("up").put("down").put("mute").put("unmute").put("set"))
                     .put("description", "Действие с громкостью: up, down, mute, unmute или set."))
                 .put("level", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 100)
-                    .put("description", "Целевой уровень громкости (0-100), используется при action=set.")),
+                    .put("description", "Целевой уровень громкости (0-100), используется при action=set."))
+                .put("delta", new JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 100)
+                    .put("description", "Шаг изменения громкости для up/down (1-100, по умолчанию 5).")),
             new JSONArray().put("action")));
 
         tools.put(toolDef("get_status",
@@ -390,6 +392,9 @@ final class McpServer {
                 prefs.setDelayMs(delay);
                 prefs.setSpeakerVolume(spkVol);
                 prefs.setAliceVolume(aliceVol);
+                if (!args.isNull("speaker_volume") || !args.isNull("alice_volume")) {
+                    prefs.saveVolumeAnchor(spkVol, aliceVol);
+                }
                 if (!args.isNull("auto_profile")) {
                     prefs.setAutoProfileEnabled(args.optBoolean("auto_profile"));
                 }
@@ -398,51 +403,64 @@ final class McpServer {
                 }
                 ControlService.applyCurrentMode(ctx);
                 TvAudioHal.Status st = hal.readStatus(ctx);
+                int effectiveDelay = ControlPrefs.MODE_BOTH.equals(mode) ? delay : 0;
                 String modeRu = ControlPrefs.MODE_BOTH.equals(mode) ? "оба"
                     : (ControlPrefs.MODE_ALICE.equals(mode) ? "алиса" : "проектор");
                 text = String.format(Locale.US,
                     "Режим: %s. Задержка I2S0: %d мс, проектор: %d/100, алиса: %d/100.",
                     modeRu, st.i2sDelayMs, spkVol, aliceVol);
-                prefs.setLastCommand(mode + " " + delay + "ms " + spkVol + "/" + aliceVol);
+                prefs.setLastCommand(mode + " " + effectiveDelay + "ms " + spkVol + "/" + aliceVol);
                 break;
             }
             case "set_volume": {
                 String action = args.optString("action", "").trim().toLowerCase(Locale.ROOT);
+                int step = !args.isNull("delta")
+                    ? ControlPrefs.clamp(args.optInt("delta", 5), 1, 100)
+                    : (!args.isNull("level") ? ControlPrefs.clamp(args.optInt("level", 5), 1, 100) : 5);
                 if (ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) {
                     int cur = prefs.getAliceVolume();
+                    AudioManager amAlice = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                    int nextAlice = cur;
                     switch (action) {
-                        case "up": {
-                            int next = ControlPrefs.clamp(cur + 10, 0, 100);
-                            prefs.setAliceVolume(next);
-                            text = "Громкость Алисы увеличена: " + next + "/100";
+                        case "up":
+                            nextAlice = ControlPrefs.clamp(cur + step, 0, 100);
+                            prefs.setAliceVolume(nextAlice);
+                            prefs.saveVolumeAnchor(prefs.getSpeakerVolume(), nextAlice);
+                            text = "Громкость Алисы увеличена: " + nextAlice + "/100";
                             break;
-                        }
-                        case "down": {
-                            int next = ControlPrefs.clamp(cur - 10, 0, 100);
-                            prefs.setAliceVolume(next);
-                            text = "Громкость Алисы уменьшена: " + next + "/100";
+                        case "down":
+                            nextAlice = ControlPrefs.clamp(cur - step, 0, 100);
+                            prefs.setAliceVolume(nextAlice);
+                            prefs.saveVolumeAnchor(prefs.getSpeakerVolume(), nextAlice);
+                            text = "Громкость Алисы уменьшена: " + nextAlice + "/100";
                             break;
-                        }
                         case "mute":
                             if (cur > 0) prefs.setSavedAliceVolume(cur);
+                            nextAlice = 0;
                             prefs.setAliceVolume(0);
                             text = "Звук на Алисе выключен.";
                             break;
                         case "unmute": {
-                            int restore = cur > 0 ? cur : prefs.getSavedAliceVolume();
-                            prefs.setAliceVolume(restore);
-                            text = "Звук на Алисе включён: " + restore + "/100";
+                            nextAlice = cur > 0 ? cur : prefs.getSavedAliceVolume();
+                            prefs.setAliceVolume(nextAlice);
+                            text = "Звук на Алисе включён: " + nextAlice + "/100";
                             break;
                         }
-                        case "set": {
-                            int next = ControlPrefs.clamp(args.optInt("level", cur), 0, 100);
-                            prefs.setAliceVolume(next);
-                            text = "Громкость Алисы установлена на " + next + "/100";
+                        case "set":
+                            nextAlice = ControlPrefs.clamp(args.optInt("level", cur), 0, 100);
+                            prefs.setAliceVolume(nextAlice);
+                            prefs.saveVolumeAnchor(prefs.getSpeakerVolume(), nextAlice);
+                            text = "Громкость Алисы установлена на " + nextAlice + "/100";
                             break;
-                        }
                         default:
                             text = "Неизвестное действие громкости: " + action;
                             isErr = true;
+                    }
+                    if (!isErr && amAlice != null) {
+                        int maxA = Math.max(1, amAlice.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                        ControlService.markInternalVolSync();
+                        amAlice.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((nextAlice / 100f) * maxA), 0);
+                        hal.setSpeakerMuted(true);
                     }
                     prefs.setLastCommand("alice vol " + action);
                     break;
@@ -453,16 +471,23 @@ final class McpServer {
                     isErr = true;
                 } else {
                     int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    int rawStep = Math.round((step / 100f) * max);
+                    if (step > 0 && rawStep == 0) rawStep = 1;
                     ControlService.markInternalVolSync();
                     switch (action) {
-                        case "up":
-                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
-                            text = "Громкость проектора увеличена: " + am.getStreamVolume(AudioManager.STREAM_MUSIC) + "/" + max;
+                        case "up": {
+                            int target = ControlPrefs.clamp(cur + rawStep, 0, max);
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                            text = "Громкость проектора увеличена: " + target + "/" + max;
                             break;
-                        case "down":
-                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
-                            text = "Громкость проектора уменьшена: " + am.getStreamVolume(AudioManager.STREAM_MUSIC) + "/" + max;
+                        }
+                        case "down": {
+                            int target = ControlPrefs.clamp(cur - rawStep, 0, max);
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                            text = "Громкость проектора уменьшена: " + target + "/" + max;
                             break;
+                        }
                         case "mute":
                             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
                             text = "Звук на проекторе выключен.";
@@ -486,9 +511,18 @@ final class McpServer {
                         if (!"mute".equals(action) && !am.isStreamMute(AudioManager.STREAM_MUSIC)) {
                             int pct = ControlPrefs.clamp(Math.round((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / max), 0, 100);
                             prefs.setSpeakerVolume(pct);
+                            if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
+                                int linked = prefs.computeLinkedAlice(pct);
+                                prefs.setAliceVolume(linked);
+                                if ("set".equals(action)) {
+                                    prefs.saveVolumeAnchor(pct, linked);
+                                }
+                            }
                         }
                         if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
                             hal.setSpeakerDelayMs(prefs.getDelayMs());
+                        } else {
+                            hal.setSpeakerDelayMs(0);
                         }
                     }
                 }
@@ -507,6 +541,7 @@ final class McpServer {
                 j.put("last_peak", as.getLastPeak());
                 j.put("capture_error", as.getLastError());
                 j.put("configured_delay_ms", prefs.getDelayMs());
+                j.put("effective_delay_ms", ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode()) ? prefs.getDelayMs() : 0);
                 j.put("configured_speaker_volume", prefs.getSpeakerVolume());
                 j.put("configured_alice_volume", prefs.getAliceVolume());
                 j.put("actual_i2s0_delay_ms", st.i2sDelayMs);

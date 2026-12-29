@@ -22,7 +22,7 @@ import android.util.Log;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "2.0.0";
+    static final String VERSION = "2.1.0";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
@@ -56,20 +56,36 @@ public class ControlService extends Service {
             if (intent == null || prefs == null) return;
             int streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
             if (streamType != AudioManager.STREAM_MUSIC) return;
-            if (ControlPrefs.MODE_ALICE.equals(prefs.getAudioMode())) return;
             if (SystemClock.elapsedRealtime() - lastInternalVolSyncMs < 400L) return;
             AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
             int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
             int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            if (!am.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                int pct = ControlPrefs.clamp(Math.round((cur * 100f) / max), 0, 100);
-                if (pct != prefs.getSpeakerVolume()) {
+            int pct = ControlPrefs.clamp(Math.round((cur * 100f) / max), 0, 100);
+            boolean muted = am.isStreamMute(AudioManager.STREAM_MUSIC);
+            String mode = prefs.getAudioMode();
+            if (ControlPrefs.MODE_ALICE.equals(mode)) {
+                if (!muted && pct != prefs.getAliceVolume()) {
+                    prefs.setAliceVolume(pct);
+                    prefs.saveVolumeAnchor(prefs.getSpeakerVolume(), pct);
+                }
+                hal.setSpeakerMuted(true);
+            } else if (ControlPrefs.MODE_BOTH.equals(mode)) {
+                if (!muted) {
+                    if (pct != prefs.getSpeakerVolume()) {
+                        prefs.setSpeakerVolume(pct);
+                    }
+                    int linked = prefs.computeLinkedAlice(pct);
+                    if (linked != prefs.getAliceVolume()) {
+                        prefs.setAliceVolume(linked);
+                    }
+                }
+                hal.setSpeakerDelayMs(prefs.getDelayMs());
+            } else {
+                if (!muted && pct != prefs.getSpeakerVolume()) {
                     prefs.setSpeakerVolume(pct);
                 }
-            }
-            if (ControlPrefs.MODE_BOTH.equals(prefs.getAudioMode())) {
-                hal.setSpeakerDelayMs(prefs.getDelayMs());
+                hal.setSpeakerDelayMs(0);
             }
         }
     };
@@ -83,7 +99,7 @@ public class ControlService extends Service {
 
     static AudioStreamer getStreamer(Context ctx) {
         if (sharedStreamer == null) {
-            sharedStreamer = new AudioStreamer(new ControlPrefs(ctx));
+            sharedStreamer = new AudioStreamer(ctx, new ControlPrefs(ctx));
         }
         return sharedStreamer;
     }
@@ -179,13 +195,15 @@ public class ControlService extends Service {
         } else if (ControlPrefs.MODE_ALICE.equals(mode)) {
             hal.setSpeakerDelayMs(0);
             hal.setSpeakerMuted(true);
+            syncStreamMusicVolume(prefs.getAliceVolume());
+            hal.setSpeakerMuted(true);
             ensureCaptureRunning();
         } else {
             streamer.stop();
             syncStreamMusicVolume(spkVol);
-            hal.setSpeakerDelayMs(0);
-            hal.setSpeakerVolume(spkVol);
             hal.setSpeakerMuted(false);
+            hal.setSpeakerVolume(spkVol);
+            hal.setSpeakerDelayMs(0);
         }
     }
 

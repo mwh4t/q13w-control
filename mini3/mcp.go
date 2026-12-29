@@ -118,13 +118,13 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 		tools = append(tools,
 			map[string]any{
 				"name":        "open_tv_channel",
-				"description": "Открыть один из 20 российских федеральных телеканалов на проекторе Q13W через Кинопоиск ТВ (либо эфир).",
+				"description": "Открыть один из 20 российских федеральных телеканалов на проекторе Q13W через Кинопоиск ТВ (либо эфир). Поддерживает названия, цифры 1-20 и словесные номера (первый канал, второй канал ... двадцатый канал).",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"channel": map[string]any{
 							"type":        "string",
-							"description": "Название канала, номер 1-20 или алиас, например ТНТ, Первый канал, СТС, эфир.",
+							"description": "Название канала, номер 1-20 или словесный номер, например ТНТ, 2, второй канал, СТС, эфир.",
 						},
 					},
 					"required": []string{"channel"},
@@ -209,6 +209,12 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 							"maximum":     100,
 							"description": "Целевой уровень громкости (0-100), используется при action=set.",
 						},
+						"delta": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"maximum":     100,
+							"description": "Шаг изменения громкости для up/down (1-100, по умолчанию 5).",
+						},
 					},
 					"required": []string{"action"},
 				},
@@ -263,12 +269,70 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 			},
 		})
 	}
+	if m.q13wURL != "" && m.remote != nil {
+		tools = append(tools, map[string]any{
+			"name":        "power_off",
+			"description": "Безопасно выключить проектор TouYinger Q13W: сначала проверяет, что проектор онлайн, затем нажимает кнопку питания и подтверждает выключение.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		})
+	}
 	tools = append(tools, map[string]any{
 		"name":        "get_status",
 		"description": "Получить объединённое состояние проектора Q13W, приёмника звука audio_rx и Bluetooth HID пульта.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 	})
 	return tools
+}
+
+func (m *mcpServer) healthURL() string {
+	if m.q13wURL == "" {
+		return ""
+	}
+	if strings.HasSuffix(m.q13wURL, "/mcp") {
+		return strings.TrimSuffix(m.q13wURL, "/mcp") + "/health"
+	}
+	return m.q13wURL + "/health"
+}
+
+func (m *mcpServer) isProjectorOnline(ctx context.Context) bool {
+	u := m.healthURL()
+	if u == "" {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func (m *mcpServer) handlePowerOff(ctx context.Context) (string, bool) {
+	if m.q13wURL == "" || m.remote == nil {
+		return "Безопасное выключение проектора не настроено.", true
+	}
+	if !m.isProjectorOnline(ctx) {
+		return "Проектор уже выключен.", false
+	}
+	powerSpec, _ := resolveKey("power")
+	okSpec, _ := resolveKey("ok")
+	if err := m.remote.sendKey(ctx, powerSpec, 60); err != nil {
+		return "Пульт не подключён к проектору (возможно, проектор выключен).", true
+	}
+	select {
+	case <-ctx.Done():
+		return "Операция прервана по таймауту.", true
+	case <-time.After(700 * time.Millisecond):
+	}
+	if err := m.remote.sendKey(ctx, okSpec, 55); err != nil {
+		return "Не удалось подтвердить выключение проектора.", true
+	}
+	return "Выключаю проектор.", false
 }
 
 func (m *mcpServer) proxyToolCall(ctx context.Context, name string, args json.RawMessage) (string, bool) {
@@ -539,6 +603,9 @@ func (m *mcpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch call.Name {
 		case "press_remote":
 			txt, isErr := m.handlePressRemote(r.Context(), call.Arguments)
+			writeJSON(w, http.StatusOK, toolResult(req.ID, txt, isErr))
+		case "power_off":
+			txt, isErr := m.handlePowerOff(r.Context())
 			writeJSON(w, http.StatusOK, toolResult(req.ID, txt, isErr))
 		case "remote_status":
 			if m.remote == nil {

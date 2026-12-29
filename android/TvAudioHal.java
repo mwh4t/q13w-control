@@ -218,12 +218,12 @@ final class TvAudioHal {
     }
 
     synchronized boolean applyDualAudio(boolean enabled, int delayMs, int speakerVol) {
-        boolean ok1 = setSpeakerDelayMs(enabled ? delayMs : 0);
+        boolean ok1 = setSpeakerMuted(!enabled);
         boolean ok2 = true;
         if (enabled) {
             ok2 = setSpeakerVolume(speakerVol);
         }
-        boolean ok3 = setSpeakerMuted(!enabled);
+        boolean ok3 = setSpeakerDelayMs(enabled ? delayMs : 0);
         return ok1 && ok2 && ok3;
     }
 

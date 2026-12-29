@@ -126,6 +126,23 @@ final class ControlPrefs {
         sp.edit().putInt("alice_saved_volume", clamp(vol, 1, 100)).apply();
     }
 
+    void saveVolumeAnchor(int spk, int alice) {
+        sp.edit()
+            .putInt("ref_speaker_volume", clamp(spk, 0, 100))
+            .putInt("ref_alice_volume", clamp(alice, 0, 100))
+            .apply();
+    }
+
+    int computeLinkedAlice(int curSpeaker) {
+        if (curSpeaker <= 0) return 0;
+        int refSpk = sp.getInt("ref_speaker_volume", getSpeakerVolume());
+        int refAlice = sp.getInt("ref_alice_volume", getAliceVolume());
+        if (refSpk > 0) {
+            return clamp(Math.round((refAlice * (float) curSpeaker) / refSpk), 1, 100);
+        }
+        return clamp(curSpeaker, 0, 100);
+    }
+
     String getDefaultProfile() {
         String p = sp.getString("default_profile", "");
         return p == null ? "" : p.trim();
@@ -182,6 +199,8 @@ final class ControlPrefs {
             .putInt("delay_ms", DEFAULT_DELAY_MS)
             .putInt("speaker_volume", DEFAULT_SPEAKER_VOL)
             .putInt("alice_volume", DEFAULT_ALICE_VOL)
+            .putInt("ref_speaker_volume", DEFAULT_SPEAKER_VOL)
+            .putInt("ref_alice_volume", DEFAULT_ALICE_VOL)
             .apply();
     }
 

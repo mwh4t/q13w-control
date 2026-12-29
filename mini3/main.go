@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const serviceVersion = "2.0.0"
+const serviceVersion = "2.1.0"
 
 func envStr(key, def string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -72,9 +72,9 @@ func main() {
 		Enabled:       *audioEnabled,
 		ListenAddr:    *audioListen,
 		Device:        envStr("Q13W_AUDIO_DEVICE", "speakers"),
-		BufferUS:      envInt("Q13W_AUDIO_BUFFER_US", 80000),
+		BufferUS:      envInt("Q13W_AUDIO_BUFFER_US", 100000),
 		PeriodUS:      envInt("Q13W_AUDIO_PERIOD_US", 20000),
-		PrebufPackets: envInt("Q13W_AUDIO_PREBUF", 5),
+		PrebufPackets: envInt("Q13W_AUDIO_PREBUF", 6),
 		IdleTimeout:   time.Duration(envInt("Q13W_AUDIO_IDLE_MS", 3000)) * time.Millisecond,
 		Token:         token,
 	})
