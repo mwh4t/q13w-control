@@ -40,14 +40,13 @@ public class LightActivity extends Activity {
     private int lastDotColor;
     private TextView modeBadge;
     private TextView sectionHint;
-    private SliderRow ledRow, pqBriRow, contrastRow;
+    private SliderRow ledRow, dimRow;
     private TextView dynBtn, hdrBtn, noiseBtn, resetBtn;
-    private TextView vNoise, vLed, vFans, vTemp, vNla, vDyn, vHdr;
+    private TextView vNoise, vLed, vDim, vFans, vTemp, vNla, vDyn, vHdr;
 
     private boolean lastQuietMode;
     private int lastLedPct = 30;
-    private int lastPqBri = 50;
-    private int lastContrast = 50;
+    private int lastDimPct;
     private boolean lastDynBl;
     private boolean lastHdr;
 
@@ -245,13 +244,11 @@ public class LightActivity extends Activity {
         sectionHint.setPadding(dp(2), 0, 0, dp(10));
         left.addView(sectionHint);
 
-        ledRow = new SliderRow("яркость лампы (led)", 1, 30, 1, this::stepLed);
-        pqBriRow = new SliderRow("яркость картинки (pq)", 0, 100, 2, this::stepPqBri);
-        contrastRow = new SliderRow("контраст", 0, 100, 2, this::stepContrast);
+        ledRow = new SliderRow("яркость лампы (led)", 1, 30, 5, this::stepLed);
+        dimRow = new SliderRow("затемнение экрана", 0, 80, 5, this::stepDim);
 
         left.addView(ledRow);
-        left.addView(pqBriRow);
-        left.addView(contrastRow);
+        left.addView(dimRow);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -272,32 +269,26 @@ public class LightActivity extends Activity {
 
         // deterministic d-pad focus graph
         ledRow.setId(View.generateViewId());
-        pqBriRow.setId(View.generateViewId());
-        contrastRow.setId(View.generateViewId());
+        dimRow.setId(View.generateViewId());
         dynBtn.setId(View.generateViewId());
         hdrBtn.setId(View.generateViewId());
         noiseBtn.setId(View.generateViewId());
         resetBtn.setId(View.generateViewId());
 
         ledRow.setNextFocusUpId(ledRow.getId());
-        ledRow.setNextFocusDownId(pqBriRow.getId());
+        ledRow.setNextFocusDownId(dimRow.getId());
         ledRow.setNextFocusLeftId(ledRow.getId());
         ledRow.setNextFocusRightId(ledRow.getId());
 
-        pqBriRow.setNextFocusUpId(ledRow.getId());
-        pqBriRow.setNextFocusDownId(contrastRow.getId());
-        pqBriRow.setNextFocusLeftId(pqBriRow.getId());
-        pqBriRow.setNextFocusRightId(pqBriRow.getId());
+        dimRow.setNextFocusUpId(ledRow.getId());
+        dimRow.setNextFocusDownId(dynBtn.getId());
+        dimRow.setNextFocusLeftId(dimRow.getId());
+        dimRow.setNextFocusRightId(dimRow.getId());
 
-        contrastRow.setNextFocusUpId(pqBriRow.getId());
-        contrastRow.setNextFocusDownId(dynBtn.getId());
-        contrastRow.setNextFocusLeftId(contrastRow.getId());
-        contrastRow.setNextFocusRightId(contrastRow.getId());
-
-        dynBtn.setNextFocusUpId(contrastRow.getId());
-        hdrBtn.setNextFocusUpId(contrastRow.getId());
-        noiseBtn.setNextFocusUpId(contrastRow.getId());
-        resetBtn.setNextFocusUpId(contrastRow.getId());
+        dynBtn.setNextFocusUpId(dimRow.getId());
+        hdrBtn.setNextFocusUpId(dimRow.getId());
+        noiseBtn.setNextFocusUpId(dimRow.getId());
+        resetBtn.setNextFocusUpId(dimRow.getId());
         dynBtn.setNextFocusDownId(dynBtn.getId());
         hdrBtn.setNextFocusDownId(hdrBtn.getId());
         noiseBtn.setNextFocusDownId(noiseBtn.getId());
@@ -332,6 +323,7 @@ public class LightActivity extends Activity {
 
         vNoise = addStatRow(right, "режим шума");
         vLed = addStatRow(right, "лампа led");
+        vDim = addStatRow(right, "затемнение");
         vFans = addStatRow(right, "вентиляторы");
         vTemp = addStatRow(right, "температура");
         vNla = addStatRow(right, "кривая nla");
@@ -365,9 +357,23 @@ public class LightActivity extends Activity {
         super.onPause();
     }
 
+    private static int snapLedStep(int cur, int delta, int max) {
+        int next;
+        if (delta > 0 && cur == 1 && delta == 5) {
+            next = 5;
+        } else if (delta > 0 && delta == 5 && cur % 5 != 0) {
+            next = ((cur / 5) + 1) * 5;
+        } else if (delta < 0 && delta == -5 && cur % 5 != 0) {
+            next = (cur / 5) * 5;
+        } else {
+            next = cur + delta;
+        }
+        return ControlPrefs.clamp(next, 1, max);
+    }
+
     private void stepLed(int delta) {
         if (lastQuietMode) {
-            int next = ControlPrefs.clamp(lastLedPct + delta, 1, TvAudioHal.QUIET_MAX_PCT);
+            int next = snapLedStep(lastLedPct, delta, TvAudioHal.QUIET_MAX_PCT);
             if (hal.setQuietLedPct(next)) {
                 prefs.setQuietLedPct(next);
                 prefs.setNlaCustomActive(next < TvAudioHal.QUIET_MAX_PCT);
@@ -375,7 +381,7 @@ public class LightActivity extends Activity {
                 lastLedPct = next;
             }
         } else {
-            int next = ControlPrefs.clamp(lastLedPct + delta, 1, 100);
+            int next = snapLedStep(lastLedPct, delta, 100);
             if (hal.setNormalLedPct(this, next)) {
                 prefs.setNormalLedPct(next);
                 prefs.setNlaCustomActive(false);
@@ -386,21 +392,12 @@ public class LightActivity extends Activity {
         refreshState();
     }
 
-    private void stepPqBri(int delta) {
-        int next = ControlPrefs.clamp(lastPqBri + delta, 0, 100);
-        if (hal.setPqBrightness(next)) {
-            lastPqBri = next;
-            prefs.setLastCommand("pq bri " + next);
-        }
-        refreshState();
-    }
-
-    private void stepContrast(int delta) {
-        int next = ControlPrefs.clamp(lastContrast + delta, 0, 100);
-        if (hal.setContrast(next)) {
-            lastContrast = next;
-            prefs.setLastCommand("contrast " + next);
-        }
+    private void stepDim(int delta) {
+        int next = ControlPrefs.clamp(lastDimPct + delta, 0, 80);
+        prefs.setScreenDimPct(next);
+        ControlService.applyScreenDim(this, next);
+        lastDimPct = next;
+        prefs.setLastCommand("screen dim " + (next == 0 ? "off" : (next + "%")));
         refreshState();
     }
 
@@ -435,6 +432,8 @@ public class LightActivity extends Activity {
             hal.setDynamicBlEnabled(this, false);
         }
         prefs.resetLightPrefs();
+        ControlService.applyScreenDim(this, 0);
+        lastDimPct = 0;
         hal.setPqBrightness(50);
         hal.setContrast(50);
         prefs.setLastCommand("light reset");
@@ -444,8 +443,7 @@ public class LightActivity extends Activity {
     private void refreshState() {
         TvAudioHal.LightStatus ls = hal.readLightStatus(this);
         lastQuietMode = ls.quietMode;
-        if (ls.pqBrightness >= 0) lastPqBri = ls.pqBrightness;
-        if (ls.contrast >= 0) lastContrast = ls.contrast;
+        lastDimPct = prefs.getScreenDimPct();
         lastDynBl = ls.dynamicBl;
         lastHdr = ls.hdrEnabled;
 
@@ -469,8 +467,8 @@ public class LightActivity extends Activity {
 
         // section hint + led slider
         if (ls.quietMode) {
-            sectionHint.setText("тихий режим: шум зафиксирован (quiet), яркость 1-30%");
-            ledRow.setRange(1, TvAudioHal.QUIET_MAX_PCT, 1);
+            sectionHint.setText("тихий режим: шум зафиксирован (quiet), яркость 1-30%, шаг 5%");
+            ledRow.setRange(1, TvAudioHal.QUIET_MAX_PCT, 5);
             int pct = ls.ledPct >= 1 ? ls.ledPct : prefs.getQuietLedPct();
             lastLedPct = pct;
             String disp = pct >= TvAudioHal.QUIET_MAX_PCT
@@ -478,16 +476,15 @@ public class LightActivity extends Activity {
                 : (pct + "% · pwm " + (ls.ledPwm >= 0 ? ls.ledPwm : Math.round(pct * 76f / 30f)));
             ledRow.setValue(pct, disp);
         } else {
-            sectionHint.setText("режим " + ls.noiseModeName + ": яркость лампы 1-100%");
-            ledRow.setRange(1, 100, 2);
+            sectionHint.setText("режим " + ls.noiseModeName + ": яркость лампы 1-100%, шаг 5%");
+            ledRow.setRange(1, 100, 5);
             int pct = ls.ledPct >= 1 ? ls.ledPct : prefs.getNormalLedPct();
             lastLedPct = pct;
             String disp = ls.ledPwm >= 0 ? (pct + "% · pwm " + ls.ledPwm) : (pct + "%");
             ledRow.setValue(pct, disp);
         }
 
-        pqBriRow.setValue(lastPqBri, lastPqBri + " / 100");
-        contrastRow.setValue(lastContrast, lastContrast + " / 100");
+        dimRow.setValue(lastDimPct, lastDimPct == 0 ? "выкл" : (lastDimPct + "%"));
 
         dynBtn.setText(ls.quietMode
             ? "динам.: нет в тихом"
@@ -504,6 +501,8 @@ public class LightActivity extends Activity {
         vLed.setText(ls.ledPwm >= 0
             ? String.format(Locale.US, "%d / 255 · %d%%", ls.ledPwm, ls.ledPct)
             : "-");
+        vDim.setText(lastDimPct == 0 ? "выкл" : (lastDimPct + "%"));
+        vDim.setTextColor(lastDimPct > 0 ? LIVE : MUTED);
         String fanTxt = (ls.fan1Pwm >= 0 || ls.fan2Pwm >= 0)
             ? String.format(Locale.US, "%d / %d%s", ls.fan1Pwm, ls.fan2Pwm, ls.quietMode ? " · тихий" : "")
             : "-";

@@ -2,6 +2,7 @@ package local.q13w.control;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.provider.Settings;
 import android.util.Log;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -323,7 +324,9 @@ final class McpServer {
                 .put("dynamic_bl", new JSONObject().put("type", "boolean")
                     .put("description", "Динамическая подсветка (недоступна в тихом режиме quiet)."))
                 .put("hdr", new JSONObject().put("type", "boolean")
-                    .put("description", "Включить или выключить HDR.")),
+                    .put("description", "Включить или выключить HDR."))
+                .put("screen_dim", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 80)
+                    .put("description", "Программное затемнение экрана поверх LED-яркости в % (0-80, 0 = выкл).")),
             new JSONArray()));
 
         tools.put(toolDef("get_status",
@@ -498,6 +501,9 @@ final class McpServer {
                     ControlService.markInternalVolSync();
                     switch (action) {
                         case "up": {
+                            if (am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                            }
                             int target = ControlPrefs.clamp(cur + rawStep, 0, max);
                             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
                             text = "Громкость проектора увеличена: " + target + "/" + max;
@@ -520,6 +526,9 @@ final class McpServer {
                         case "set": {
                             int pct = ControlPrefs.clamp(args.optInt("level", 50), 0, 100);
                             int target = Math.round((pct / 100f) * max);
+                            if (target > 0 && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                            }
                             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
                             text = "Громкость проектора установлена на " + target + "/" + max;
                             break;
@@ -572,9 +581,10 @@ final class McpServer {
                         hal.setDynamicBlEnabled(ctx, false);
                     }
                     prefs.resetLightPrefs();
+                    ControlService.applyScreenDim(ctx, 0);
                     hal.setPqBrightness(50);
                     hal.setContrast(50);
-                    msg.append("Сбросил свет в сток (PQ 50, контраст 50). ");
+                    msg.append("Сбросил свет в сток (затемнение выкл, PQ 50, контраст 50). ");
                     changedAny = true;
                 } else if (!action.isEmpty() || !args.isNull("brightness")) {
                     int target = curPct;
@@ -658,6 +668,13 @@ final class McpServer {
                     msg.append("HDR: ").append(want ? "вкл" : "выкл").append(". ");
                     changedAny = true;
                 }
+                if (!args.isNull("screen_dim")) {
+                    int dim = ControlPrefs.clamp(args.optInt("screen_dim", 0), 0, 80);
+                    prefs.setScreenDimPct(dim);
+                    ControlService.applyScreenDim(ctx, dim);
+                    msg.append("Затемнение экрана: ").append(dim == 0 ? "выкл" : (dim + "%")).append(". ");
+                    changedAny = true;
+                }
 
                 if (!changedAny) {
                     text = "Не указаны параметры для set_light.";
@@ -719,6 +736,8 @@ final class McpServer {
                 light.put("contrast", ls.contrast);
                 light.put("dynamic_bl", ls.dynamicBl);
                 light.put("hdr", ls.hdrEnabled);
+                light.put("screen_dim", prefs.getScreenDimPct());
+                light.put("overlay_allowed", Settings.canDrawOverlays(ctx));
                 j.put("light", light);
                 text = j.toString();
                 prefs.setLastCommand("status");

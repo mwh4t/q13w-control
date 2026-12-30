@@ -7,6 +7,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import java.io.BufferedReader;
@@ -106,6 +107,7 @@ final class TvAudioHal {
     private Method getInt32M;
     private Method getInt8M;
     private Method handleM;
+    private long lastInitAttemptMs;
     private String lastError = "";
 
     TvAudioHal() {
@@ -113,6 +115,7 @@ final class TvAudioHal {
     }
 
     private synchronized void init() {
+        lastInitAttemptMs = SystemClock.elapsedRealtime();
         try {
             Class<?> hbCls = Class.forName("android.os.HwBinder");
             Class<?> hpCls = Class.forName("android.os.HwParcel");
@@ -220,6 +223,15 @@ final class TvAudioHal {
     }
 
     boolean isAvailable() {
+        return hwBinder != null;
+    }
+
+    synchronized boolean ensureAvailable() {
+        if (hwBinder != null) return true;
+        long now = SystemClock.elapsedRealtime();
+        if (lastInitAttemptMs == 0L || now - lastInitAttemptMs >= 5000L) {
+            init();
+        }
         return hwBinder != null;
     }
 
@@ -372,6 +384,26 @@ final class TvAudioHal {
 
     synchronized boolean restoreStockBacklightNla() {
         return setBacklightNla(STOCK_BL_NLA[0], STOCK_BL_NLA[1], STOCK_BL_NLA[2], STOCK_BL_NLA[3], STOCK_BL_NLA[4]);
+    }
+
+    static int defaultPctForModel(int model) {
+        switch (model) {
+            case 0: return 68;
+            case 1: return 100;
+            case 2: return 39;
+            case BRIGHT_MODEL_QUIET: return QUIET_MAX_PCT;
+            default: return 60;
+        }
+    }
+
+    synchronized boolean restoreStockBacklightNlaForModel(int model) {
+        boolean ok = restoreStockBacklightNla();
+        if (ok) {
+            try {
+                hwInvoke(CMD_FACTORY_SETBACKLIGHTPWM, defaultPctForModel(model));
+            } catch (Throwable ignored) {}
+        }
+        return ok;
     }
 
     synchronized boolean setQuietLedPct(int pct) {

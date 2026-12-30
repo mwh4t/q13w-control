@@ -159,6 +159,7 @@ func TestMCPFacade(t *testing.T) {
 	rem := &fakeRemote{connected: true}
 	aud := newAudioReceiver(audioConfig{Enabled: false})
 	srv := newMCPServer("secret", mockProj.URL+"/mcp", 500*time.Millisecond, rem, aud)
+	srv.powerDialogWait = 10 * time.Millisecond
 
 	call := func(auth, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
@@ -191,9 +192,12 @@ func TestMCPFacade(t *testing.T) {
 			t.Fatalf("missing tool %q in tools/list", tool)
 		}
 	}
+	if !strings.Contains(rec.Body.String(), `"screen_dim"`) {
+		t.Fatalf("missing screen_dim in set_light schema: %s", rec.Body.String())
+	}
 
-	// set_light proxies to projector mcp
-	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_light","arguments":{"brightness":10}}}`)
+	// set_light proxies to projector mcp including screen_dim
+	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_light","arguments":{"brightness":10,"screen_dim":25}}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ok from projector") {
 		t.Fatalf("set_light proxy failed: %d %s", rec.Code, rec.Body.String())
 	}

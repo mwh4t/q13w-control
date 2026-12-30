@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -46,12 +47,13 @@ type remoteController interface {
 }
 
 type mcpServer struct {
-	token      string
-	q13wURL    string
-	httpClient *http.Client
-	remote     remoteController
-	audio      *audioReceiver
-	sessionID  string
+	token           string
+	q13wURL         string
+	httpClient      *http.Client
+	remote          remoteController
+	audio           *audioReceiver
+	sessionID       string
+	powerDialogWait time.Duration
 }
 
 func newMCPServer(token, q13wURL string, q13wTimeout time.Duration, remote remoteController, audio *audioReceiver) *mcpServer {
@@ -59,12 +61,13 @@ func newMCPServer(token, q13wURL string, q13wTimeout time.Duration, remote remot
 		q13wTimeout = 1500 * time.Millisecond
 	}
 	return &mcpServer{
-		token:      strings.TrimSpace(token),
-		q13wURL:    strings.TrimSpace(q13wURL),
-		httpClient: &http.Client{Timeout: q13wTimeout},
-		remote:     remote,
-		audio:      audio,
-		sessionID:  "q13w-mini3-" + intToStr(int(time.Now().UnixNano()&0x7fffffff)),
+		token:           strings.TrimSpace(token),
+		q13wURL:         strings.TrimSpace(q13wURL),
+		httpClient:      &http.Client{Timeout: q13wTimeout},
+		remote:          remote,
+		audio:           audio,
+		sessionID:       "q13w-mini3-" + intToStr(int(time.Now().UnixNano()&0x7fffffff)),
+		powerDialogWait: 1000 * time.Millisecond,
 	}
 }
 
@@ -262,6 +265,12 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 							"type":        "boolean",
 							"description": "Включить или выключить HDR.",
 						},
+						"screen_dim": map[string]any{
+							"type":        "integer",
+							"minimum":     0,
+							"maximum":     80,
+							"description": "Программное затемнение экрана поверх LED-яркости в % (0-80, 0 = выкл).",
+						},
 					},
 				},
 			},
@@ -363,21 +372,32 @@ func (m *mcpServer) handlePowerOff(ctx context.Context) (string, bool) {
 		return "Безопасное выключение проектора не настроено.", true
 	}
 	if !m.isProjectorOnline(ctx) {
+		log.Printf("power_off: projector offline, skipping")
 		return "Проектор уже выключен.", false
 	}
 	powerSpec, _ := resolveKey("power")
 	okSpec, _ := resolveKey("ok")
+	log.Printf("power_off: projector online, sending power")
 	if err := m.remote.sendKey(ctx, powerSpec, 60); err != nil {
+		log.Printf("power_off: power send failed: %v", err)
 		return "Пульт не подключён к проектору (возможно, проектор выключен).", true
+	}
+	wait := m.powerDialogWait
+	if wait <= 0 {
+		wait = 1000 * time.Millisecond
 	}
 	select {
 	case <-ctx.Done():
+		log.Printf("power_off: aborted before ok")
 		return "Операция прервана по таймауту.", true
-	case <-time.After(700 * time.Millisecond):
+	case <-time.After(wait):
 	}
+	log.Printf("power_off: sending ok")
 	if err := m.remote.sendKey(ctx, okSpec, 55); err != nil {
+		log.Printf("power_off: ok send failed: %v", err)
 		return "Не удалось подтвердить выключение проектора.", true
 	}
+	log.Printf("power_off: done")
 	return "Выключаю проектор.", false
 }
 

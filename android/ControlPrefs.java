@@ -127,9 +127,12 @@ final class ControlPrefs {
     }
 
     void saveVolumeAnchor(int spk, int alice) {
+        if (spk <= 0 || alice <= 0) {
+            return;
+        }
         sp.edit()
-            .putInt("ref_speaker_volume", clamp(spk, 0, 100))
-            .putInt("ref_alice_volume", clamp(alice, 0, 100))
+            .putInt("ref_speaker_volume", clamp(spk, 1, 100))
+            .putInt("ref_alice_volume", clamp(alice, 1, 100))
             .apply();
     }
 
@@ -216,10 +219,19 @@ final class ControlPrefs {
         sp.edit().putInt("normal_led_pct", clamp(pct, 1, 100)).apply();
     }
 
+    int getScreenDimPct() {
+        return clamp(sp.getInt("screen_dim_pct", 0), 0, 80);
+    }
+
+    void setScreenDimPct(int pct) {
+        sp.edit().putInt("screen_dim_pct", clamp(pct, 0, 80)).apply();
+    }
+
     void resetLightPrefs() {
         sp.edit()
             .putInt("quiet_led_pct", TvAudioHal.QUIET_MAX_PCT)
             .putBoolean("nla_custom_active", false)
+            .putInt("screen_dim_pct", 0)
             .apply();
     }
 

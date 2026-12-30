@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.media.AudioManager;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
@@ -17,12 +19,16 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
 
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "2.2.1";
+    static final String VERSION = "2.2.2";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};
@@ -46,6 +52,7 @@ public class ControlService extends Service {
     private volatile boolean requestingProjection;
     private int projRetries;
     private int lastBrightModel = Integer.MIN_VALUE;
+    private View dimOverlay;
     private final Runnable clearReqProj = () -> requestingProjection = false;
     private final Runnable lightSyncTick = new Runnable() {
         @Override
@@ -186,8 +193,59 @@ public class ControlService extends Service {
             Log.w(TAG, "register volumeReceiver failed", t);
         }
 
-        handler.postDelayed(this::applyAudioMode, 400L);
+        handler.postDelayed(() -> {
+            applyAudioMode();
+            applyScreenDimMain(prefs.getScreenDimPct());
+        }, 400L);
         handler.postDelayed(lightSyncTick, 800L);
+    }
+
+    static void applyScreenDim(Context ctx, int pct) {
+        ControlService svc = instance;
+        if (svc != null) {
+            svc.handler.post(() -> svc.applyScreenDimMain(pct));
+        }
+    }
+
+    private void applyScreenDimMain(int pct) {
+        int safe = ControlPrefs.clamp(pct, 0, 80);
+        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return;
+        if (safe <= 0) {
+            if (dimOverlay != null) {
+                try { wm.removeViewImmediate(dimOverlay); } catch (Throwable ignored) {}
+                dimOverlay = null;
+            }
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            Log.w(TAG, "overlay permission not granted");
+            return;
+        }
+        int color = Color.argb(Math.round((safe / 100f) * 255f), 0, 0, 0);
+        if (dimOverlay == null) {
+            View v = new View(this);
+            v.setBackgroundColor(color);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.setTitle("q13w_dim_overlay");
+            try {
+                wm.addView(v, lp);
+                dimOverlay = v;
+            } catch (Throwable t) {
+                Log.w(TAG, "add dimOverlay failed", t);
+            }
+        } else {
+            dimOverlay.setBackgroundColor(color);
+        }
     }
 
     static void syncLightNow(Context ctx) {
@@ -199,10 +257,9 @@ public class ControlService extends Service {
     }
 
     void syncLightState() {
-        if (prefs == null || hal == null || !hal.isAvailable()) return;
+        if (prefs == null || hal == null || !hal.ensureAvailable()) return;
         int model = TvAudioHal.getBrightModel(this);
         if (model == lastBrightModel) return;
-        int prev = lastBrightModel;
         lastBrightModel = model;
 
         if (model == TvAudioHal.BRIGHT_MODEL_QUIET) {
@@ -238,7 +295,7 @@ public class ControlService extends Service {
                 }
             }
             if (needRestore) {
-                if (hal.restoreStockBacklightNla()) {
+                if (hal.restoreStockBacklightNlaForModel(model)) {
                     prefs.setNlaCustomActive(false);
                     Log.i(TAG, "restored stock backlight NLA for model=" + model);
                 } else {
@@ -310,6 +367,7 @@ public class ControlService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        applyScreenDimMain(0);
         try { unregisterReceiver(volumeReceiver); } catch (Throwable ignored) {}
         if (streamer != null) {
             streamer.setOnProjectionRevoked(null);

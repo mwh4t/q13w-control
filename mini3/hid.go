@@ -33,7 +33,8 @@ const (
 	psmHIDCtrl = 0x0011
 	psmHIDIntr = 0x0013
 
-	dialTimeout = 3500 * time.Millisecond
+	dialTimeout          = 3500 * time.Millisecond
+	proactiveSettleDelay = 850 * time.Millisecond
 )
 
 // combined report map: report 1 keyboard (0x00..0x73), report 2 consumer (0x0000..0x029c)
@@ -792,7 +793,7 @@ func (s *hidServer) ensureConnected(ctx context.Context) (int, error) {
 	select {
 	case <-ctx.Done():
 		return -1, ctx.Err()
-	case <-time.After(150 * time.Millisecond):
+	case <-time.After(proactiveSettleDelay):
 	}
 	return intrFD, nil
 }

@@ -1,5 +1,13 @@
 # история изменений
 
+## v2.2.2 - 2026-12-30
+
+- `mini3/hid.go`, `mini3/mcp.go`: увеличена пауза готовности `uhid`/`InputReader` после холодного подключения classic hid с `150 мс` до `850 мс` (`proactiveSettleDelay`) и пауза между `power` и `ok` в `power_off` с `700 мс` до `1000 мс` (`powerDialogWait`) с подробным логированием этапов — устраняет потерю первого `KEY_POWER`, из-за которой команда выключения иногда не срабатывала
+- `ControlService`, `LightActivity`, `ControlPrefs`, `McpServer`: добавлен программный оверлей затемнения экрана (`SYSTEM_ALERT_WINDOW`, `0-80%`, `screen_dim`) поверх led-яркости и заменил неработающие на android ui ползунки `pq`/`контраст` в `LightActivity`
+- `LightActivity`: шаг ползунка `яркость лампы (led)` увеличен с `1%`/`2%` до `5%` (`1 -> 5 -> 10 ...`), чтобы каждый клик был заметен на стене
+- `TvAudioHal`, `ControlService`: добавлены `ensureAvailable()` (авто-переподключение к `IHwtvmw` при холодном старте) и `restoreStockBacklightNlaForModel()` (сразу выставляет целевой процент режима после возврата стоковой nla-кривой без скачка `pwm 255/255`)
+- `ControlPrefs`, `McpServer`: `saveVolumeAnchor()` не перезаписывает якорь баланса нулями; `set_volume` (`up` и `set > 0`) автоматически снимает системный `mute` на `STREAM_MUSIC`; в `get_status` добавлены `light.screen_dim` и `light.overlay_allowed`
+
 ## v2.2.1 - 2026-12-29
 
 - `TvAudioHal`, `ControlService`, `McpServer`, `LightActivity`: в режиме `quiet` (`bright_model=4`) вместо `[0, hw, hw, 192, 255]` используется плоская nla-кривая `[0, hw, hw, hw, hw]` — устранена кратковременная аппаратная вспышка `pwm 255/255` при вызове `SetNLAPoint2Drv` на каждом шаге яркости и сбросе в `quiet` (теперь сразу возвращаются `3`/`38`/`51`/`76`)
