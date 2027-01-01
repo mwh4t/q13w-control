@@ -1,5 +1,10 @@
 # история изменений
 
+## v2.3.1 - 2027-01-01
+
+- `ProfileAutoSelectService`, `McpServer`, `mini3/`: добавлен автовозврат после завершения трансляции системного miracast (`com.huanglong.miracast/.activity.DisplayActivity` -> `SettingActivity`): через `400 мс` сервис отправляет `GLOBAL_ACTION_BACK`, чтобы `SettingActivity` штатно закрылся и погасил `p2p0`, а через `650 мс` при необходимости страхует возврат к предыдущему приложению через `AppLauncher.returnToApp`
+- `ProfileAutoSelectService`: в `last_cast_return` теперь пишется источник (`airscreen -> <pkg>` или `miracast -> <pkg>/back`)
+
 ## v2.3.0 - 2027-01-01
 
 - `AppLauncher`, `McpServer`, `mini3/mcp.go`, `AndroidManifest.xml`: добавлено открытие системного miracast-приёмника (`com.huanglong.miracast`) через `open_app("miracast")` (алиасы `миракаст`, `трансляция`, `трансляция экрана`, `беспроводной экран`, `cast`, `wfd`), чтобы android-устройства с miracast (включая poco x7 pro / hyperos) видели проектор напрямую без сторонних приложений

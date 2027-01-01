@@ -294,7 +294,7 @@ final class McpServer {
                 .put("default_profile", new JSONObject().put("type", "string")
                     .put("description", "Имя профиля по умолчанию в Кинопоиске."))
                 .put("auto_return_after_cast", new JSONObject().put("type", "boolean")
-                    .put("description", "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen.")),
+                    .put("description", "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen или Miracast.")),
             new JSONArray()));
 
         tools.put(toolDef("set_volume",

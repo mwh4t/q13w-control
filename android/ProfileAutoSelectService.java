@@ -12,13 +12,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-// selects default profile on kinopoisk picker and restores previous app after airscreen cast
+// selects default profile on kinopoisk picker and restores previous app after airscreen/miracast
 public class ProfileAutoSelectService extends AccessibilityService {
     private static final String TAG = "Q13WProfileAuto";
     private static final String PKG_KINOPOISK = "ru.kinopoisk.tv";
     private static final String PKG_AIRSCREEN = "com.ionitech.airscreen";
+    private static final String PKG_MIRACAST = "com.huanglong.miracast";
     private static final long ARM_WINDOW_MS = 18000L;
     private static final long CAST_RETURN_DEBOUNCE_MS = 400L;
+    private static final long MIRACAST_FALLBACK_DELAY_MS = 650L;
     private static final long MANUAL_CAST_GRACE_MS = 4000L;
     private static final long[] KP_RETRY_DELAYS_MS = {500L, 1300L, 2500L};
     private static final String[] KP_SKIP_WORDS = {
@@ -44,12 +46,18 @@ public class ProfileAutoSelectService extends AccessibilityService {
     private String lastExternalPkg = "";
     private String lastExternalClass = "";
     private long lastExternalAtMs;
+    private String currentWindowPkg = "";
     private boolean castActiveFromBg;
     private String castReturnPkg;
     private String castReturnClass;
     private boolean manualAirScreenOpen;
     private long manualAirScreenOpenedAtMs;
+    private boolean miracastActive;
+    private String miracastReturnPkg;
+    private String miracastReturnClass;
     private Runnable pendingCastReturn;
+    private Runnable pendingMiracastReturn;
+    private Runnable pendingMiracastFallback;
 
     private final List<Runnable> pendingChecks = new ArrayList<>();
 
@@ -93,6 +101,14 @@ public class ProfileAutoSelectService extends AccessibilityService {
         if (pendingCastReturn != null) {
             main.removeCallbacks(pendingCastReturn);
             pendingCastReturn = null;
+        }
+        if (pendingMiracastReturn != null) {
+            main.removeCallbacks(pendingMiracastReturn);
+            pendingMiracastReturn = null;
+        }
+        if (pendingMiracastFallback != null) {
+            main.removeCallbacks(pendingMiracastFallback);
+            pendingMiracastFallback = null;
         }
     }
 
@@ -143,7 +159,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
         }
 
         if (evType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            handleAirScreenTransition(pkg, cls, now);
+            handleCastTransition(pkg, cls, now);
         }
 
         if (!prefs.isAutoProfileEnabled()) return;
@@ -181,18 +197,81 @@ public class ProfileAutoSelectService extends AccessibilityService {
         lastEventMs = now;
     }
 
-    private void handleAirScreenTransition(String pkg, String cls, long now) {
-        if (!PKG_AIRSCREEN.equals(pkg)) {
+    private void handleCastTransition(String pkg, String cls, long now) {
+        if (!isIgnoredOverlayPackage(pkg, cls) && !isLikelyTransientWindowClass(cls)) {
+            currentWindowPkg = pkg;
+        }
+        if (!PKG_AIRSCREEN.equals(pkg) && !PKG_MIRACAST.equals(pkg)) {
             if (isIgnoredOverlayPackage(pkg, cls) || isLikelyTransientWindowClass(cls)) return;
             cancelPendingCastReturn();
             castActiveFromBg = false;
             castReturnPkg = null;
             castReturnClass = null;
             manualAirScreenOpen = false;
+            miracastActive = false;
+            miracastReturnPkg = null;
+            miracastReturnClass = null;
             if (now - lastExternalAtMs > 100L || !pkg.equals(lastExternalPkg)) {
                 lastExternalPkg = pkg;
                 lastExternalClass = cls;
                 lastExternalAtMs = now;
+            }
+            return;
+        }
+
+        if (PKG_MIRACAST.equals(pkg)) {
+            if (isMiracastDisplayClass(cls)) {
+                if (pendingMiracastReturn != null) {
+                    main.removeCallbacks(pendingMiracastReturn);
+                    pendingMiracastReturn = null;
+                }
+                if (pendingMiracastFallback != null) {
+                    main.removeCallbacks(pendingMiracastFallback);
+                    pendingMiracastFallback = null;
+                }
+                if (!miracastActive) {
+                    miracastActive = true;
+                    miracastReturnPkg = lastExternalPkg;
+                    miracastReturnClass = lastExternalClass;
+                    Log.i(TAG, "Miracast cast active over "
+                        + (miracastReturnPkg == null || miracastReturnPkg.isEmpty() ? "<backstack>" : miracastReturnPkg));
+                }
+                return;
+            }
+            if (isMiracastWaitingClass(cls) && miracastActive && prefs.isAutoReturnAfterCastEnabled()) {
+                if (pendingMiracastReturn != null) {
+                    main.removeCallbacks(pendingMiracastReturn);
+                    pendingMiracastReturn = null;
+                }
+                if (pendingMiracastFallback != null) {
+                    main.removeCallbacks(pendingMiracastFallback);
+                    pendingMiracastFallback = null;
+                }
+                pendingMiracastReturn = () -> {
+                    pendingMiracastReturn = null;
+                    if (!miracastActive) return;
+                    miracastActive = false;
+                    final String targetPkg = miracastReturnPkg;
+                    final String targetCls = miracastReturnClass;
+                    miracastReturnPkg = null;
+                    miracastReturnClass = null;
+                    if (prefs == null || !prefs.isAutoReturnAfterCastEnabled()) return;
+                    boolean backOk = performGlobalAction(GLOBAL_ACTION_BACK);
+                    Log.i(TAG, "Miracast cast ended -> BACK ok=" + backOk + " target=" + targetPkg);
+                    pendingMiracastFallback = () -> {
+                        pendingMiracastFallback = null;
+                        if (targetPkg != null && !targetPkg.isEmpty() && !targetPkg.equals(currentWindowPkg)) {
+                            boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
+                            Log.i(TAG, "Miracast fallback returnToApp(" + targetPkg + ") ok=" + ok);
+                        }
+                        if (prefs != null) {
+                            prefs.setLastCastReturn("miracast -> "
+                                + (targetPkg != null && !targetPkg.isEmpty() ? targetPkg : "back"));
+                        }
+                    };
+                    main.postDelayed(pendingMiracastFallback, MIRACAST_FALLBACK_DELAY_MS);
+                };
+                main.postDelayed(pendingMiracastReturn, CAST_RETURN_DEBOUNCE_MS);
             }
             return;
         }
@@ -229,7 +308,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     if (prefs == null || !prefs.isAutoReturnAfterCastEnabled()) return;
                     boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
                     Log.i(TAG, "AirScreen cast ended -> returning to " + targetPkg + " ok=" + ok);
-                    if (ok) prefs.setLastCastReturn(targetPkg);
+                    if (ok) prefs.setLastCastReturn("airscreen -> " + targetPkg);
                 };
                 main.postDelayed(pendingCastReturn, CAST_RETURN_DEBOUNCE_MS);
             } else {
@@ -237,6 +316,17 @@ public class ProfileAutoSelectService extends AccessibilityService {
                 manualAirScreenOpenedAtMs = now;
             }
         }
+    }
+
+    private static boolean isMiracastDisplayClass(String cls) {
+        if (cls == null) return false;
+        return cls.toLowerCase(Locale.ROOT).contains("displayactivity");
+    }
+
+    private static boolean isMiracastWaitingClass(String cls) {
+        if (cls == null) return false;
+        String low = cls.toLowerCase(Locale.ROOT);
+        return low.contains("settingactivity") || low.contains("welcomeactivity");
     }
 
     private static boolean isIgnoredOverlayPackage(String pkg, String cls) {

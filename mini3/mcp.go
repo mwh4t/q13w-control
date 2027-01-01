@@ -194,7 +194,7 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 						},
 						"auto_return_after_cast": map[string]any{
 							"type":        "boolean",
-							"description": "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen.",
+							"description": "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen или Miracast.",
 						},
 					},
 				},
