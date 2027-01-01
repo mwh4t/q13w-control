@@ -58,6 +58,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
     private Runnable pendingCastReturn;
     private Runnable pendingMiracastReturn;
     private Runnable pendingMiracastFallback;
+    private String miracastFallbackTargetPkg;
 
     private final List<Runnable> pendingChecks = new ArrayList<>();
 
@@ -82,6 +83,20 @@ public class ProfileAutoSelectService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                CharSequence pkgCs = root.getPackageName();
+                String pkg = pkgCs == null ? "" : pkgCs.toString();
+                root.recycle();
+                if (!pkg.isEmpty() && !isIgnoredOverlayPackage(pkg, "")
+                        && !PKG_AIRSCREEN.equals(pkg) && !PKG_MIRACAST.equals(pkg)) {
+                    lastExternalPkg = pkg;
+                    currentWindowPkg = pkg;
+                    lastExternalAtMs = SystemClock.elapsedRealtime();
+                }
+            }
+        } catch (Throwable ignored) {}
         Log.i(TAG, "ProfileAutoSelectService connected");
     }
 
@@ -110,6 +125,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
             main.removeCallbacks(pendingMiracastFallback);
             pendingMiracastFallback = null;
         }
+        miracastFallbackTargetPkg = null;
     }
 
     private void clearPendingChecks() {
@@ -203,7 +219,15 @@ public class ProfileAutoSelectService extends AccessibilityService {
         }
         if (!PKG_AIRSCREEN.equals(pkg) && !PKG_MIRACAST.equals(pkg)) {
             if (isIgnoredOverlayPackage(pkg, cls) || isLikelyTransientWindowClass(cls)) return;
-            cancelPendingCastReturn();
+            if (pendingMiracastFallback != null) {
+                if (miracastFallbackTargetPkg != null && miracastFallbackTargetPkg.equals(pkg)) {
+                    cancelPendingCastReturn();
+                } else {
+                    return;
+                }
+            } else {
+                cancelPendingCastReturn();
+            }
             castActiveFromBg = false;
             castReturnPkg = null;
             castReturnClass = null;
@@ -229,6 +253,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     main.removeCallbacks(pendingMiracastFallback);
                     pendingMiracastFallback = null;
                 }
+                miracastFallbackTargetPkg = null;
                 if (!miracastActive) {
                     miracastActive = true;
                     miracastReturnPkg = lastExternalPkg;
@@ -247,6 +272,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     main.removeCallbacks(pendingMiracastFallback);
                     pendingMiracastFallback = null;
                 }
+                miracastFallbackTargetPkg = null;
                 pendingMiracastReturn = () -> {
                     pendingMiracastReturn = null;
                     if (!miracastActive) return;
@@ -258,18 +284,22 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     if (prefs == null || !prefs.isAutoReturnAfterCastEnabled()) return;
                     boolean backOk = performGlobalAction(GLOBAL_ACTION_BACK);
                     Log.i(TAG, "Miracast cast ended -> BACK ok=" + backOk + " target=" + targetPkg);
-                    pendingMiracastFallback = () -> {
-                        pendingMiracastFallback = null;
-                        if (targetPkg != null && !targetPkg.isEmpty() && !targetPkg.equals(currentWindowPkg)) {
-                            boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
-                            Log.i(TAG, "Miracast fallback returnToApp(" + targetPkg + ") ok=" + ok);
-                        }
-                        if (prefs != null) {
-                            prefs.setLastCastReturn("miracast -> "
-                                + (targetPkg != null && !targetPkg.isEmpty() ? targetPkg : "back"));
-                        }
-                    };
-                    main.postDelayed(pendingMiracastFallback, MIRACAST_FALLBACK_DELAY_MS);
+                    if (prefs != null) {
+                        prefs.setLastCastReturn("miracast -> "
+                            + (targetPkg != null && !targetPkg.isEmpty() ? targetPkg : "back"));
+                    }
+                    if (targetPkg != null && !targetPkg.isEmpty()) {
+                        miracastFallbackTargetPkg = targetPkg;
+                        pendingMiracastFallback = () -> {
+                            pendingMiracastFallback = null;
+                            miracastFallbackTargetPkg = null;
+                            if (!targetPkg.equals(currentWindowPkg)) {
+                                boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
+                                Log.i(TAG, "Miracast fallback returnToApp(" + targetPkg + ") ok=" + ok);
+                            }
+                        };
+                        main.postDelayed(pendingMiracastFallback, MIRACAST_FALLBACK_DELAY_MS);
+                    }
                 };
                 main.postDelayed(pendingMiracastReturn, CAST_RETURN_DEBOUNCE_MS);
             }
@@ -281,7 +311,7 @@ public class ProfileAutoSelectService extends AccessibilityService {
         }
         if (isAirScreenCastClass(cls)) {
             cancelPendingCastReturn();
-            if (!castActiveFromBg && !lastExternalPkg.isEmpty()) {
+            if (!castActiveFromBg) {
                 boolean startedFromBg = !manualAirScreenOpen
                     || (now - manualAirScreenOpenedAtMs <= MANUAL_CAST_GRACE_MS);
                 if (startedFromBg) {
@@ -289,13 +319,14 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     castReturnPkg = lastExternalPkg;
                     castReturnClass = lastExternalClass;
                     manualAirScreenOpen = false;
-                    Log.i(TAG, "AirScreen cast active over " + castReturnPkg);
+                    Log.i(TAG, "AirScreen cast active over "
+                        + (castReturnPkg == null || castReturnPkg.isEmpty() ? "<home>" : castReturnPkg));
                 }
             }
             return;
         }
         if (isAirScreenHomeClass(cls)) {
-            if (castActiveFromBg && castReturnPkg != null && prefs.isAutoReturnAfterCastEnabled()) {
+            if (castActiveFromBg && prefs.isAutoReturnAfterCastEnabled()) {
                 final String targetPkg = castReturnPkg;
                 final String targetCls = castReturnClass;
                 cancelPendingCastReturn();
@@ -306,9 +337,15 @@ public class ProfileAutoSelectService extends AccessibilityService {
                     castReturnPkg = null;
                     castReturnClass = null;
                     if (prefs == null || !prefs.isAutoReturnAfterCastEnabled()) return;
-                    boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
-                    Log.i(TAG, "AirScreen cast ended -> returning to " + targetPkg + " ok=" + ok);
-                    if (ok) prefs.setLastCastReturn("airscreen -> " + targetPkg);
+                    if (targetPkg == null || targetPkg.isEmpty()) {
+                        boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+                        Log.i(TAG, "AirScreen cast ended -> HOME ok=" + ok);
+                        if (ok) prefs.setLastCastReturn("airscreen -> home");
+                    } else {
+                        boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
+                        Log.i(TAG, "AirScreen cast ended -> returning to " + targetPkg + " ok=" + ok);
+                        if (ok) prefs.setLastCastReturn("airscreen -> " + targetPkg);
+                    }
                 };
                 main.postDelayed(pendingCastReturn, CAST_RETURN_DEBOUNCE_MS);
             } else {

@@ -3,7 +3,9 @@
 ## v2.3.1 - 2027-01-01
 
 - `ProfileAutoSelectService`, `McpServer`, `mini3/`: добавлен автовозврат после завершения трансляции системного miracast (`com.huanglong.miracast/.activity.DisplayActivity` -> `SettingActivity`): через `400 мс` сервис отправляет `GLOBAL_ACTION_BACK`, чтобы `SettingActivity` штатно закрылся и погасил `p2p0`, а через `650 мс` при необходимости страхует возврат к предыдущему приложению через `AppLauncher.returnToApp`
-- `ProfileAutoSelectService`: в `last_cast_return` теперь пишется источник (`airscreen -> <pkg>` или `miracast -> <pkg>/back`)
+- `ProfileAutoSelectService`: в `last_cast_return` теперь пишется источник (`airscreen -> <pkg>`, `airscreen -> home` или `miracast -> <pkg>/back`)
+- `ProfileAutoSelectService`: исправлена гонка `pendingMiracastFallback` (промежуточные окна вроде лаунчера больше не отменяют отложенный возврат и не перезаписывают `lastExternalPkg`) и инициализация `lastExternalPkg` через `getRootInActiveWindow()` в `onServiceConnected()` (убран пропуск автовозврата после первого запуска или обновления, для airscreen с пустым `lastExternalPkg` выполняется `GLOBAL_ACTION_HOME`)
+- `AppLauncher`: в `returnToApp()` для `com.coolux.source` (`BrightActivity`/`KeystoneActivity`) результат теперь проверяется по отсутствию префикса ошибки, а не на `!= null`
 
 ## v2.3.0 - 2027-01-01
 

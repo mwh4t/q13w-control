@@ -151,10 +151,12 @@ final class AppLauncher {
         }
         if (PKG_COOLUX.equals(pkg)) {
             if (cls != null && cls.contains("BrightActivity")) {
-                return openApp(ctx, "light_system") != null;
+                String r = openApp(ctx, "light_system");
+                return r != null && !r.startsWith("Не удалось");
             }
             if (cls != null && cls.contains("KeystoneActivity")) {
-                return openApp(ctx, "keystone") != null;
+                String r = openApp(ctx, "keystone");
+                return r != null && !r.startsWith("Не удалось");
             }
             Intent i = new Intent("com.aimov.action.HDMI_IN");
             i.setComponent(new ComponentName(PKG_COOLUX, "com.coolux.source.MainActivity"));
