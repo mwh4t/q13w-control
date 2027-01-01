@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const serviceVersion = "2.2.2"
+const serviceVersion = "2.3.0"
 
 func envStr(key, def string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -34,8 +35,19 @@ const (
 	psmHIDIntr = 0x0013
 
 	dialTimeout          = 3500 * time.Millisecond
+	dialMaxAttempts      = 3
+	dialRetryDelay       = 600 * time.Millisecond
 	proactiveSettleDelay = 850 * time.Millisecond
 )
+
+func isTransientDialErr(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EHOSTDOWN) ||
+		errors.Is(err, syscall.ENOTCONN) ||
+		errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.EBUSY) ||
+		errors.Is(err, syscall.ETIMEDOUT)
+}
 
 // combined report map: report 1 keyboard (0x00..0x73), report 2 consumer (0x0000..0x029c)
 var hidReportMap = []byte{
@@ -775,15 +787,33 @@ func (s *hidServer) ensureConnected(ctx context.Context) (int, error) {
 
 	s.dropBothConnections()
 
-	log.Printf("hid: dialing classic hid ctrl+intr to peer")
-	ctrlFD, err := dialL2CAPContext(ctx, psmHIDCtrl, peerLE, dialTimeout)
-	if err != nil {
-		return -1, fmt.Errorf("dial ctrl: %w", err)
-	}
-	intrFD, err := dialL2CAPContext(ctx, psmHIDIntr, peerLE, dialTimeout)
-	if err != nil {
-		_ = syscall.Close(ctrlFD)
-		return -1, fmt.Errorf("dial intr: %w", err)
+	var ctrlFD, intrFD int
+	var lastErr error
+	for attempt := 1; attempt <= dialMaxAttempts; attempt++ {
+		log.Printf("hid: dialing classic hid ctrl+intr to peer (attempt %d/%d)", attempt, dialMaxAttempts)
+		ctrlFD, lastErr = dialL2CAPContext(ctx, psmHIDCtrl, peerLE, dialTimeout)
+		if lastErr == nil {
+			intrFD, lastErr = dialL2CAPContext(ctx, psmHIDIntr, peerLE, dialTimeout)
+			if lastErr != nil {
+				_ = syscall.Close(ctrlFD)
+				lastErr = fmt.Errorf("dial intr: %w", lastErr)
+			}
+		} else {
+			lastErr = fmt.Errorf("dial ctrl: %w", lastErr)
+		}
+		if lastErr == nil {
+			break
+		}
+		if attempt < dialMaxAttempts && isTransientDialErr(lastErr) && ctx.Err() == nil {
+			log.Printf("hid: dial attempt %d/%d failed (%v), retrying", attempt, dialMaxAttempts, lastErr)
+			select {
+			case <-ctx.Done():
+				return -1, ctx.Err()
+			case <-time.After(dialRetryDelay):
+			}
+			continue
+		}
+		return -1, lastErr
 	}
 	cEpoch := s.setCtrlFD(ctrlFD)
 	iEpoch := s.setIntrFD(intrFD)

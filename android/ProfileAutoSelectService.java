@@ -12,11 +12,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-// selects default profile automatically on kinopoisk startup picker
+// selects default profile on kinopoisk picker and restores previous app after airscreen cast
 public class ProfileAutoSelectService extends AccessibilityService {
     private static final String TAG = "Q13WProfileAuto";
     private static final String PKG_KINOPOISK = "ru.kinopoisk.tv";
+    private static final String PKG_AIRSCREEN = "com.ionitech.airscreen";
     private static final long ARM_WINDOW_MS = 18000L;
+    private static final long CAST_RETURN_DEBOUNCE_MS = 400L;
+    private static final long MANUAL_CAST_GRACE_MS = 4000L;
     private static final long[] KP_RETRY_DELAYS_MS = {500L, 1300L, 2500L};
     private static final String[] KP_SKIP_WORDS = {
         "детск", "ребен", "ребён", "добав", "войти", "настрой", "управл", "сменить", "выйти", "кто смотрит"
@@ -37,6 +40,16 @@ public class ProfileAutoSelectService extends AccessibilityService {
     private volatile String lastClass = "";
     private volatile long lastActionMs;
     private volatile long lastEventMs;
+
+    private String lastExternalPkg = "";
+    private String lastExternalClass = "";
+    private long lastExternalAtMs;
+    private boolean castActiveFromBg;
+    private String castReturnPkg;
+    private String castReturnClass;
+    private boolean manualAirScreenOpen;
+    private long manualAirScreenOpenedAtMs;
+    private Runnable pendingCastReturn;
 
     private final List<Runnable> pendingChecks = new ArrayList<>();
 
@@ -71,8 +84,16 @@ public class ProfileAutoSelectService extends AccessibilityService {
     @Override
     public void onDestroy() {
         clearPendingChecks();
+        cancelPendingCastReturn();
         if (instance == this) instance = null;
         super.onDestroy();
+    }
+
+    private void cancelPendingCastReturn() {
+        if (pendingCastReturn != null) {
+            main.removeCallbacks(pendingCastReturn);
+            pendingCastReturn = null;
+        }
     }
 
     private void clearPendingChecks() {
@@ -109,14 +130,25 @@ public class ProfileAutoSelectService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent ev) {
-        if (ev == null || prefs == null || !prefs.isAutoProfileEnabled()) return;
+        if (ev == null || prefs == null) return;
+        int evType = ev.getEventType();
         CharSequence pkgCs = ev.getPackageName();
         CharSequence clsCs = ev.getClassName();
         String pkg = pkgCs == null ? "" : pkgCs.toString();
         String cls = clsCs == null ? "" : clsCs.toString();
         long now = SystemClock.elapsedRealtime();
 
-        if (ev.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        if (evType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (!PKG_KINOPOISK.equals(pkg) || !prefs.isAutoProfileEnabled()) return;
+        }
+
+        if (evType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            handleAirScreenTransition(pkg, cls, now);
+        }
+
+        if (!prefs.isAutoProfileEnabled()) return;
+
+        if (evType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (!pkg.isEmpty() && !pkg.equals(lastPkg)) {
                 lastPkg = pkg;
                 if (PKG_KINOPOISK.equals(pkg)
@@ -147,6 +179,124 @@ public class ProfileAutoSelectService extends AccessibilityService {
             tryKinopoiskSelect();
         }
         lastEventMs = now;
+    }
+
+    private void handleAirScreenTransition(String pkg, String cls, long now) {
+        if (!PKG_AIRSCREEN.equals(pkg)) {
+            if (isIgnoredOverlayPackage(pkg, cls) || isLikelyTransientWindowClass(cls)) return;
+            cancelPendingCastReturn();
+            castActiveFromBg = false;
+            castReturnPkg = null;
+            castReturnClass = null;
+            manualAirScreenOpen = false;
+            if (now - lastExternalAtMs > 100L || !pkg.equals(lastExternalPkg)) {
+                lastExternalPkg = pkg;
+                lastExternalClass = cls;
+                lastExternalAtMs = now;
+            }
+            return;
+        }
+
+        if (isAirScreenTransientClass(cls)) {
+            return;
+        }
+        if (isAirScreenCastClass(cls)) {
+            cancelPendingCastReturn();
+            if (!castActiveFromBg && !lastExternalPkg.isEmpty()) {
+                boolean startedFromBg = !manualAirScreenOpen
+                    || (now - manualAirScreenOpenedAtMs <= MANUAL_CAST_GRACE_MS);
+                if (startedFromBg) {
+                    castActiveFromBg = true;
+                    castReturnPkg = lastExternalPkg;
+                    castReturnClass = lastExternalClass;
+                    manualAirScreenOpen = false;
+                    Log.i(TAG, "AirScreen cast active over " + castReturnPkg);
+                }
+            }
+            return;
+        }
+        if (isAirScreenHomeClass(cls)) {
+            if (castActiveFromBg && castReturnPkg != null && prefs.isAutoReturnAfterCastEnabled()) {
+                final String targetPkg = castReturnPkg;
+                final String targetCls = castReturnClass;
+                cancelPendingCastReturn();
+                pendingCastReturn = () -> {
+                    pendingCastReturn = null;
+                    if (!castActiveFromBg) return;
+                    castActiveFromBg = false;
+                    castReturnPkg = null;
+                    castReturnClass = null;
+                    if (prefs == null || !prefs.isAutoReturnAfterCastEnabled()) return;
+                    boolean ok = AppLauncher.returnToApp(this, targetPkg, targetCls);
+                    Log.i(TAG, "AirScreen cast ended -> returning to " + targetPkg + " ok=" + ok);
+                    if (ok) prefs.setLastCastReturn(targetPkg);
+                };
+                main.postDelayed(pendingCastReturn, CAST_RETURN_DEBOUNCE_MS);
+            } else {
+                manualAirScreenOpen = true;
+                manualAirScreenOpenedAtMs = now;
+            }
+        }
+    }
+
+    private static boolean isIgnoredOverlayPackage(String pkg, String cls) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        if ("android".equals(pkg)
+                || "com.android.systemui".equals(pkg)
+                || "com.google.android.inputmethod.latin".equals(pkg)
+                || "com.zvt.zfocus".equals(pkg)
+                || "com.android.permissioncontroller".equals(pkg)
+                || "com.google.android.gms".equals(pkg)) {
+            return true;
+        }
+        return "local.q13w.control".equals(pkg) && cls != null && cls.contains("ProjectionActivity");
+    }
+
+    private static boolean isLikelyTransientWindowClass(String cls) {
+        if (cls == null || cls.isEmpty()) return true;
+        if (cls.contains("Activity") || cls.contains("Screen")) return false;
+        return cls.contains("Toast")
+            || cls.contains("PopupWindow")
+            || cls.contains("AlertDialog")
+            || cls.contains("Dialog")
+            || cls.contains("InputMethod")
+            || cls.endsWith("FrameLayout")
+            || cls.endsWith("LinearLayout")
+            || cls.endsWith("RelativeLayout")
+            || cls.endsWith(".View");
+    }
+
+    private static boolean isAirScreenCastClass(String cls) {
+        if (cls == null) return false;
+        String low = cls.toLowerCase(Locale.ROOT);
+        return low.contains("screenmirror")
+            || low.contains("videoplay")
+            || low.contains("videoloading")
+            || low.contains("musicplay")
+            || low.contains("imagedisplay")
+            || low.contains("castapp")
+            || low.contains("castwebcontents")
+            || low.contains("mediaactivity");
+    }
+
+    private static boolean isAirScreenHomeClass(String cls) {
+        if (cls == null) return false;
+        String low = cls.toLowerCase(Locale.ROOT);
+        return low.contains("mainactivity")
+            || low.contains("mainfocusactivity")
+            || low.contains("maintouchactivity")
+            || low.contains("streamassistantindex")
+            || low.contains("backgroundmodeactivity");
+    }
+
+    private static boolean isAirScreenTransientClass(String cls) {
+        if (cls == null) return false;
+        String low = cls.toLowerCase(Locale.ROOT);
+        return low.contains("dialog")
+            || low.contains("adactivity")
+            || low.contains("videoadactivity")
+            || low.contains("popup")
+            || low.contains("toast");
     }
 
     private static boolean isKinopoiskPickerClass(String cls) {

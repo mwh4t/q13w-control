@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="local.q13w.control"
-    android:versionCode="11"
-    android:versionName="2.2.2">
+    android:versionCode="12"
+    android:versionName="2.3.0">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="31" />
 
@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -26,6 +27,16 @@
         <package android:name="com.coolux.source" />
         <package android:name="com.zvt.settings" />
         <package android:name="com.android.tv.settings" />
+        <package android:name="com.huanglong.miracast" />
+        <package android:name="com.local.tvlauncher" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
     </queries>
 
     <application

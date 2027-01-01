@@ -28,7 +28,7 @@ import android.view.WindowManager;
 // foreground service hosting mcp server, hardware hal, and playback capture streamer
 public class ControlService extends Service {
     private static final String TAG = "Q13WControlSvc";
-    static final String VERSION = "2.2.2";
+    static final String VERSION = "2.3.0";
     private static final String CH_ID = "q13w_control_bg";
     private static final int NOTIF_ID = 101;
     private static final long[] RETRY_DELAYS_MS = {3000L, 6000L, 12000L};

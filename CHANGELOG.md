@@ -1,5 +1,12 @@
 # история изменений
 
+## v2.3.0 - 2027-01-01
+
+- `AppLauncher`, `McpServer`, `mini3/mcp.go`, `AndroidManifest.xml`: добавлено открытие системного miracast-приёмника (`com.huanglong.miracast`) через `open_app("miracast")` (алиасы `миракаст`, `трансляция`, `трансляция экрана`, `беспроводной экран`, `cast`, `wfd`), чтобы android-устройства с miracast (включая poco x7 pro / hyperos) видели проектор напрямую без сторонних приложений
+- `ProfileAutoSelectService`, `AppLauncher`, `ControlPrefs`, `McpServer`, `profile_accessibility.xml`: добавлен автовозврат к последнему открытому приложению после завершения фоновой трансляции в airscreen (`ScreenMirrorActivity`/`VideoPlayActivity`/`CastAppActivity` и др. -> `MainActivity` с дебаунсом `400 мс`), без закрытия airscreen при ручном запуске; добавлены `<queries>` для `LAUNCHER`/`LEANBACK_LAUNCHER`, разрешение `REORDER_TASKS`, опция `auto_return_after_cast` в `set_dual_audio` и поля `auto_return_after_cast`/`last_cast_return` в `get_status`
+- `mini3/hid.go`, `mini3/mcp.go`: добавлены 3 попытки `dialL2CAP` с паузой `600 мс` при временных ошибках (`ECONNREFUSED`/`EHOSTDOWN`/`ENOTCONN`/`EAGAIN`/`EBUSY`/`ETIMEDOUT`), один повтор `ok` в `power_off` и честное сообщение об ошибке при онлайн-проекторе, когда bluetooth-пульт не смог подключиться (вместо ложного «возможно, проектор выключен»)
+- `mini3/main_test.go`: добавлены проверки `miracast`, `auto_return_after_cast` и текста ошибки `power_off` при онлайн-проекторе и недоступном пульте
+
 ## v2.2.2 - 2026-12-30
 
 - `mini3/hid.go`, `mini3/mcp.go`: увеличена пауза готовности `uhid`/`InputReader` после холодного подключения classic hid с `150 мс` до `850 мс` (`proactiveSettleDelay`) и пауза между `power` и `ok` в `power_off` с `700 мс` до `1000 мс` (`powerDialogWait`) с подробным логированием этапов — устраняет потерю первого `KEY_POWER`, из-за которой команда выключения иногда не срабатывала

@@ -163,6 +163,23 @@ final class ControlPrefs {
         sp.edit().putBoolean("auto_profile_enabled", enabled).apply();
     }
 
+    boolean isAutoReturnAfterCastEnabled() {
+        return sp.getBoolean("auto_return_after_cast", true);
+    }
+
+    void setAutoReturnAfterCastEnabled(boolean enabled) {
+        sp.edit().putBoolean("auto_return_after_cast", enabled).apply();
+    }
+
+    String getLastCastReturn() {
+        return sp.getString("last_cast_return", "");
+    }
+
+    void setLastCastReturn(String summary) {
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        sp.edit().putString("last_cast_return", ts + " · " + summary).apply();
+    }
+
     String getRxHost() {
         return sp.getString("rx_host", DEFAULT_RX_HOST);
     }

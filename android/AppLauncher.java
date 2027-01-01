@@ -14,6 +14,9 @@ final class AppLauncher {
     private static final String PKG_YOUTUBE = "com.google.android.youtube.tv";
     private static final String PKG_VLC = "org.videolan.vlc";
     private static final String PKG_AIRSCREEN = "com.ionitech.airscreen";
+    private static final String PKG_MIRACAST = "com.huanglong.miracast";
+    private static final String PKG_COOLUX = "com.coolux.source";
+    private static final String PKG_LUCH = "com.local.tvlauncher";
 
     static boolean openTvChannel(Context ctx, Channels.Channel ch) {
         String uri = ch == null ? "kpatv://tv" : "kpatv://tv?channel_id=" + ch.contentId;
@@ -56,6 +59,17 @@ final class AppLauncher {
                 return startPackage(ctx, PKG_VLC) ? "Открыл VLC" : "VLC не найден";
             case "airscreen":
                 return startPackage(ctx, PKG_AIRSCREEN) ? "Открыл AirScreen" : "AirScreen не найден";
+            case "miracast":
+            case "миракаст":
+            case "трансляция":
+            case "трансляция экрана":
+            case "беспроводной экран":
+            case "беспроводной дисплей":
+            case "cast":
+            case "wfd":
+                return startPackage(ctx, PKG_MIRACAST)
+                    ? "Открыл Miracast для трансляции экрана"
+                    : "Miracast не найден";
             case "hdmi":
                 i = new Intent("com.aimov.action.HDMI_IN");
                 i.setComponent(new ComponentName("com.coolux.source", "com.coolux.source.MainActivity"));
@@ -124,6 +138,54 @@ final class AppLauncher {
             default:
                 return null;
         }
+    }
+
+    static boolean returnToApp(Context ctx, String pkg, String cls) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String homePkg = resolveHomePackage(ctx);
+        if (pkg.equals(homePkg) || PKG_LUCH.equals(pkg)) {
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.addCategory(Intent.CATEGORY_HOME);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return startSafe(ctx, i);
+        }
+        if (PKG_COOLUX.equals(pkg)) {
+            if (cls != null && cls.contains("BrightActivity")) {
+                return openApp(ctx, "light_system") != null;
+            }
+            if (cls != null && cls.contains("KeystoneActivity")) {
+                return openApp(ctx, "keystone") != null;
+            }
+            Intent i = new Intent("com.aimov.action.HDMI_IN");
+            i.setComponent(new ComponentName(PKG_COOLUX, "com.coolux.source.MainActivity"));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            return startSafe(ctx, i);
+        }
+        if (ctx.getPackageName().equals(pkg)) {
+            Class<?> target = (cls != null && cls.contains("LightActivity")) ? LightActivity.class : MainActivity.class;
+            Intent i = new Intent(ctx, target);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            return startSafe(ctx, i);
+        }
+        Intent i = ctx.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) {
+            i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+        }
+        if (i == null) return false;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        return startSafe(ctx, i);
+    }
+
+    private static String resolveHomePackage(Context ctx) {
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.addCategory(Intent.CATEGORY_HOME);
+            android.content.pm.ResolveInfo ri = ctx.getPackageManager().resolveActivity(i, 0);
+            if (ri != null && ri.activityInfo != null) {
+                return ri.activityInfo.packageName;
+            }
+        } catch (Throwable ignored) {}
+        return "";
     }
 
     private static boolean startPackage(Context ctx, String pkg) {

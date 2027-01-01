@@ -269,7 +269,7 @@ final class McpServer {
             new JSONObject().put("app", new JSONObject()
                 .put("type", "string")
                 .put("enum", new JSONArray()
-                    .put("youtube").put("kinopoisk").put("tv").put("vlc").put("airscreen")
+                    .put("youtube").put("kinopoisk").put("tv").put("vlc").put("airscreen").put("miracast")
                     .put("hdmi").put("bluetooth").put("light").put("light_system")
                     .put("keystone").put("home").put("control"))
                 .put("description", "Приложение или экран")),
@@ -292,7 +292,9 @@ final class McpServer {
                 .put("auto_profile", new JSONObject().put("type", "boolean")
                     .put("description", "Включить или выключить автовыбор профиля в Кинопоиске."))
                 .put("default_profile", new JSONObject().put("type", "string")
-                    .put("description", "Имя профиля по умолчанию в Кинопоиске.")),
+                    .put("description", "Имя профиля по умолчанию в Кинопоиске."))
+                .put("auto_return_after_cast", new JSONObject().put("type", "boolean")
+                    .put("description", "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen.")),
             new JSONArray()));
 
         tools.put(toolDef("set_volume",
@@ -424,6 +426,9 @@ final class McpServer {
                 }
                 if (!args.isNull("default_profile")) {
                     prefs.setDefaultProfile(args.optString("default_profile", ""));
+                }
+                if (!args.isNull("auto_return_after_cast")) {
+                    prefs.setAutoReturnAfterCastEnabled(args.optBoolean("auto_return_after_cast"));
                 }
                 ControlService.applyCurrentMode(ctx);
                 TvAudioHal.Status st = hal.readStatus(ctx);
@@ -715,6 +720,8 @@ final class McpServer {
                 j.put("auto_profile_enabled", prefs.isAutoProfileEnabled());
                 j.put("accessibility_active", ProfileAutoSelectService.isActive());
                 j.put("default_profile", prefs.getDefaultProfile());
+                j.put("auto_return_after_cast", prefs.isAutoReturnAfterCastEnabled());
+                j.put("last_cast_return", prefs.getLastCastReturn());
                 j.put("last_command", prefs.getLastCommand());
                 JSONArray nlaArr = new JSONArray();
                 for (int v : ls.nlaPoints) nlaArr.put(v);

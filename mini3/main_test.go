@@ -195,6 +195,12 @@ func TestMCPFacade(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"screen_dim"`) {
 		t.Fatalf("missing screen_dim in set_light schema: %s", rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), `"miracast"`) {
+		t.Fatalf("missing miracast in open_app enum: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"auto_return_after_cast"`) {
+		t.Fatalf("missing auto_return_after_cast in set_dual_audio schema: %s", rec.Body.String())
+	}
 
 	// set_light proxies to projector mcp including screen_dim
 	rec = call("Bearer secret", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_light","arguments":{"brightness":10,"screen_dim":25}}}`)
@@ -250,5 +256,20 @@ func TestMCPFacade(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"isError":false`) {
 		t.Fatalf("offline power_off should return isError=false: %s", rec.Body.String())
+	}
+
+	// online power_off when remote fails must report projector is on
+	remErr := &fakeRemote{connected: false, err: context.DeadlineExceeded}
+	srvErr := newMCPServer("secret", mockProj.URL+"/mcp", 500*time.Millisecond, remErr, aud)
+	srvErr.powerDialogWait = 10 * time.Millisecond
+	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"power_off","arguments":{}}}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	srvErr.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"isError":true`) ||
+		!strings.Contains(rec.Body.String(), "Проектор включён") ||
+		strings.Contains(rec.Body.String(), "уже выключен") ||
+		strings.Contains(rec.Body.String(), "возможно, проектор выключен") {
+		t.Fatalf("online power_off remote error message wrong: %s", rec.Body.String())
 	}
 }

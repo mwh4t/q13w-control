@@ -142,7 +142,7 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 						"app": map[string]any{
 							"type": "string",
 							"enum": []string{
-								"youtube", "kinopoisk", "tv", "vlc", "airscreen",
+								"youtube", "kinopoisk", "tv", "vlc", "airscreen", "miracast",
 								"hdmi", "bluetooth", "light", "light_system", "keystone", "home", "control",
 							},
 							"description": "Приложение или экран проектора.",
@@ -191,6 +191,10 @@ func (m *mcpServer) buildToolsList() []map[string]any {
 						"default_profile": map[string]any{
 							"type":        "string",
 							"description": "Имя профиля по умолчанию в Кинопоиске.",
+						},
+						"auto_return_after_cast": map[string]any{
+							"type":        "boolean",
+							"description": "Автоматически возвращаться к предыдущему приложению после окончания трансляции AirScreen.",
 						},
 					},
 				},
@@ -380,7 +384,7 @@ func (m *mcpServer) handlePowerOff(ctx context.Context) (string, bool) {
 	log.Printf("power_off: projector online, sending power")
 	if err := m.remote.sendKey(ctx, powerSpec, 60); err != nil {
 		log.Printf("power_off: power send failed: %v", err)
-		return "Пульт не подключён к проектору (возможно, проектор выключен).", true
+		return "Проектор включён, но Bluetooth-пульт не смог подключиться. Повтори команду через пару секунд.", true
 	}
 	wait := m.powerDialogWait
 	if wait <= 0 {
@@ -394,8 +398,22 @@ func (m *mcpServer) handlePowerOff(ctx context.Context) (string, bool) {
 	}
 	log.Printf("power_off: sending ok")
 	if err := m.remote.sendKey(ctx, okSpec, 55); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("power_off: ok send failed (%v), retrying once", err)
+			select {
+			case <-ctx.Done():
+				return "Операция прервана по таймауту.", true
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err2 := m.remote.sendKey(ctx, okSpec, 55); err2 == nil {
+				log.Printf("power_off: done (retry)")
+				return "Выключаю проектор.", false
+			} else {
+				err = err2
+			}
+		}
 		log.Printf("power_off: ok send failed: %v", err)
-		return "Не удалось подтвердить выключение проектора.", true
+		return "Кнопка питания нажата, но не удалось подтвердить выключение проектора.", true
 	}
 	log.Printf("power_off: done")
 	return "Выключаю проектор.", false
